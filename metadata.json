@@ -1,0 +1,6 @@
+{
+  "name": "KeyPresser",
+  "description": "Touch & macro automation for Android with sequences, step editor, screen reading, variables, AI replies, and remote control.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
