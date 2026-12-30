@@ -7,8 +7,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Path
 import android.graphics.Rect
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.concurrent.CountDownLatch
@@ -259,5 +262,193 @@ class KPService : AccessibilityService() {
             t.performAction(android.R.id.accessibilityActionImeEnter)
         }
         return ok
+    }
+
+    // ------------------------------------------------------------ airplane mode
+    private fun matchesAirplane(s: String?): Boolean {
+        if (s.isNullOrBlank()) return false
+        val low = s.lowercase()
+        return low.contains("airplane") || low.contains("aeroplane") ||
+            low.contains("flight mode") || low.contains("plane")
+    }
+
+    private fun isTileOn(n: AccessibilityNodeInfo): Boolean {
+        if (n.isChecked) return true
+        if (Build.VERSION.SDK_INT >= 30) {
+            val sd = n.stateDescription?.toString()?.trim()?.lowercase() ?: ""
+            if (sd == "on" || Regex("\\bon\\b").containsMatchIn(sd) && !sd.contains("off")) return true
+        }
+        for (i in 0 until n.childCount) {
+            val ch = n.getChild(i) ?: continue
+            if (ch.isChecked) return true
+            if (Build.VERSION.SDK_INT >= 30) {
+                val csd = ch.stateDescription?.toString()?.trim()?.lowercase() ?: ""
+                if (csd == "on" || Regex("\\bon\\b").containsMatchIn(csd) && !csd.contains("off")) return true
+            }
+        }
+        return false
+    }
+
+    private fun findAirplaneTile(): AccessibilityNodeInfo? {
+        var direct: AccessibilityNodeInfo? = null
+        var fallback: AccessibilityNodeInfo? = null
+        for (r in roots()) {
+            walk(r, 0) { n ->
+                if (!n.isVisibleToUser) return@walk
+                val rect = Rect()
+                n.getBoundsInScreen(rect)
+                if (rect.width() <= 0 || rect.height() <= 0) return@walk
+                val matched = matchesAirplane(n.text?.toString()) ||
+                    matchesAirplane(n.contentDescription?.toString())
+                if (!matched) return@walk
+                if (n.isClickable) {
+                    if (direct == null) direct = n
+                } else if (fallback == null) {
+                    var p = n.parent
+                    var hops = 0
+                    while (p != null && hops < 4) {
+                        if (p.isClickable && p.isVisibleToUser) {
+                            fallback = p
+                            break
+                        }
+                        p = p.parent
+                        hops++
+                    }
+                }
+            }
+            if (direct != null) return direct
+        }
+        return direct ?: fallback
+    }
+
+    private fun openQuickSettingsAndFindTile(): AccessibilityNodeInfo? {
+        performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+        Thread.sleep(800)
+        findAirplaneTile()?.let { return it }
+        val dm = resources.displayMetrics
+        var (w, h) = dm.widthPixels to dm.heightPixels
+        rootSize()?.let { w = it.first; h = it.second }
+        // Try 2: swipe Quick Settings down once more
+        swipe(w * 0.5f, h * 0.25f, w * 0.5f, h * 0.78f, 300L)
+        Thread.sleep(650)
+        findAirplaneTile()?.let { return it }
+        // Try 3: swipe left to next tile page
+        swipe(w * 0.85f, h * 0.35f, w * 0.15f, h * 0.35f, 300L)
+        Thread.sleep(650)
+        return findAirplaneTile()
+    }
+
+    private fun clickTile(node: AccessibilityNodeInfo, preferTap: Boolean = false): Boolean {
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        if (!preferTap && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        return if (rect.width() > 0 && rect.height() > 0) tap(rect.exactCenterX(), rect.exactCenterY()) else false
+    }
+
+    private fun closeQS() {
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        Thread.sleep(250)
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        Thread.sleep(250)
+    }
+
+    private fun hasValidatedInternet(): Boolean = try {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    } catch (_: Throwable) { false }
+
+    /**
+     * Cycles Airplane mode via Quick Settings (ON for [secs], then OFF) and waits up to
+     * [waitNet] seconds for validated internet. Never bypasses a PIN/pattern lock.
+     */
+    fun airplaneCycle(
+        secs: Int = 20,
+        waitNet: Int = 60,
+        isStopped: () -> Boolean = { false },
+        onStatus: ((String) -> Unit)? = null
+    ): Pair<Boolean, String> {
+        val dur = secs.coerceIn(1, 600)
+        val netTimeout = waitNet.coerceIn(0, 600)
+
+        // 1) Screen must be on (and unlocked if PIN/pattern).
+        val (locked, secure, _) = WakeActivity.wake(this)
+        if (locked && secure) return false to "unlock the phone first"
+        if (locked) Thread.sleep(300)
+
+        // 2) Open Quick Settings & find the tile (up to 3 tries).
+        var tile = openQuickSettingsAndFindTile()
+        if (tile == null) {
+            closeQS()
+            return false to "✖ the airplane tile was not found in Quick Settings"
+        }
+
+        val wasOn = isTileOn(tile)
+        if (!wasOn) {
+            // Turn ON
+            clickTile(tile)
+            Thread.sleep(450)
+            closeQS()
+
+            // Wait [dur] seconds (always proceed to turn OFF even if stop was requested)
+            val endAt = SystemClock.elapsedRealtime() + dur * 1000L
+            var lastShown = -1
+            while (!isStopped()) {
+                val leftMs = endAt - SystemClock.elapsedRealtime()
+                if (leftMs <= 0L) break
+                val leftSec = ((leftMs + 999L) / 1000L).toInt()
+                if (leftSec != lastShown) {
+                    lastShown = leftSec
+                    onStatus?.invoke("✈ airplane mode… ${leftSec}s left")
+                }
+                Thread.sleep(minOf(250L, leftMs))
+            }
+
+            // Re-open Quick Settings to turn OFF
+            tile = openQuickSettingsAndFindTile()
+            if (tile == null) {
+                closeQS()
+                return false to "✖ the airplane tile was not found in Quick Settings"
+            }
+        }
+
+        // Turn OFF and verify it really went off (retry once if needed)
+        clickTile(tile)
+        Thread.sleep(600)
+        var verifyTile = findAirplaneTile()
+        if (verifyTile != null && isTileOn(verifyTile)) {
+            clickTile(verifyTile, preferTap = true)
+            Thread.sleep(600)
+            verifyTile = findAirplaneTile()
+        }
+        val stillOn = verifyTile != null && isTileOn(verifyTile)
+        closeQS()
+        if (stillOn) {
+            return false to "✖ could not turn airplane mode off"
+        }
+
+        // Wait up to [netTimeout] seconds for validated internet
+        if (netTimeout > 0) {
+            onStatus?.invoke("✈ waiting for internet…")
+            var elapsed = 0
+            while (elapsed < netTimeout && !isStopped()) {
+                if (hasValidatedInternet()) {
+                    val msg = if (wasOn) "✈ off again · internet back in $elapsed s"
+                    else "✈ on $dur s, off again · internet back in $elapsed s"
+                    return true to msg
+                }
+                Thread.sleep(1000)
+                elapsed++
+            }
+            if (hasValidatedInternet()) {
+                val msg = if (wasOn) "✈ off again · internet back in $elapsed s"
+                else "✈ on $dur s, off again · internet back in $elapsed s"
+                return true to msg
+            }
+            return false to "✈ off again but no internet after $netTimeout s"
+        }
+        val msg = if (wasOn) "✈ off again" else "✈ on $dur s, off again"
+        return true to msg
     }
 }

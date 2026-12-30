@@ -40,6 +40,7 @@ object Remote {
     @Volatile private var shotEvery = 1.5
     @Volatile private var shotNow = false
     @Volatile private var clockOff = 0.0
+    @Volatile var airplaneBusy = false
     private var started = false
     private val wake = Object()
     private val inq = LinkedBlockingQueue<JSONObject>()
@@ -386,6 +387,15 @@ object Remote {
                     shotNow = true
                     return ack(c, true, "picture sent")
                 }
+                "airplane" -> {
+                    if (s == null) return ack(c, false, "Accessibility is off for KeyPresser on the phone")
+                    if (airplaneBusy) return ack(c, false, "✈ airplane mode is already running")
+                    val secs = c.optInt("secs", 20).coerceIn(1, 600)
+                    val resume = c.optBoolean("resume", true)
+                    ack(c, true, "✈ airplane mode on for $secs s - back soon")
+                    startAirplane(s, secs, resume)
+                    return
+                }
             }
             val (ok, msg) = exec(c)
             if (n == "get_file" && ok && msg is JSONObject) {
@@ -467,36 +477,8 @@ object Remote {
                 return true to "⏰ timer cancelled"
             }
             "wake" -> {
-                val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
-                val wl = try {
-                    @Suppress("DEPRECATION")
-                    pm.newWakeLock(
-                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
-                        "keypresser:wake"
-                    ).apply { acquire(5000L) }
-                } catch (_: Throwable) { null }
-                try {
-                    val i = Intent(ctx, WakeActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                    ctx.startActivity(i)
-                } catch (_: Throwable) {}
-                Thread.sleep(700)
-                val km = ctx.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-                val locked = try {
-                    if (Build.VERSION.SDK_INT >= 22) km.isKeyguardLocked else km.inKeyguardRestrictedInputMode()
-                } catch (_: Throwable) { false }
-                val secure = try {
-                    if (Build.VERSION.SDK_INT >= 23) km.isDeviceSecure else km.isKeyguardSecure
-                } catch (_: Throwable) { false }
-                try { wl?.let { if (it.isHeld) it.release() } } catch (_: Throwable) {}
-                if (!locked) return true to "screen is on"
-                if (secure) return true to "screen on - the phone has a PIN, unlock it by hand"
-                val svc = KPService.inst ?: return true to "screen on - turn on Accessibility to swipe up"
-                val dm = ctx.resources.displayMetrics
-                var (w, h) = dm.widthPixels to dm.heightPixels
-                svc.rootSize()?.let { w = it.first; h = it.second }
-                svc.swipe(w * 0.5f, h * 0.82f, w * 0.5f, h * 0.22f, 300L)
-                return true to "screen on - unlocked"
+                val (_, _, msg) = WakeActivity.wake(ctx)
+                return true to msg
             }
             "steppics" -> {
                 val mode = c.optString("mode", "off").lowercase().trim()
@@ -571,6 +553,45 @@ object Remote {
             }
             return step
         }
+    }
+
+    fun startAirplane(svc: KPService, secs: Int, resume: Boolean) {
+        if (airplaneBusy) return
+        airplaneBusy = true
+        Thread({
+            var wasRunning = false
+            var wasPaused = false
+            try {
+                wasRunning = Engine.running
+                wasPaused = Engine.paused
+                if (wasRunning && !wasPaused) {
+                    Engine.paused = true
+                    Engine.status = "✈ airplane mode… paused"
+                    Engine.rev++
+                } else if (!wasRunning) {
+                    Engine.status = "✈ airplane mode…"
+                    Engine.rev++
+                }
+                val (_, msg) = svc.airplaneCycle(
+                    secs = secs,
+                    waitNet = 60,
+                    onStatus = { stMsg -> Engine.status = stMsg; Engine.rev++ }
+                )
+                if (wasRunning && !wasPaused && resume && Engine.running) {
+                    Engine.paused = false
+                }
+                Engine.status = msg
+                Engine.rev++
+                poke()
+            } catch (e: Throwable) {
+                Engine.status = "✖ airplane error: ${e.message}"
+                Engine.rev++
+                if (wasRunning && !wasPaused && resume && Engine.running) Engine.paused = false
+                poke()
+            } finally {
+                airplaneBusy = false
+            }
+        }, "kp airplane").apply { isDaemon = true; start() }
     }
 
     /** ✔ Test connection with these settings (does not save them). */

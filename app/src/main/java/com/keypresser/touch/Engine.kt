@@ -703,6 +703,38 @@ object Engine {
                         )
                         val r = branch(st, ok, c, steps, nxt, "AI"); if (r.first != null) { onStepPic?.invoke(c.label, ok, Proj.name); return r.first }; sig = r.second; nxt = r.third
                     }
+                    "airplane" -> {
+                        val secs = K.fnum(st.opt("secs"), 20.0).toInt().coerceIn(1, 600)
+                        val wn = K.fnum(st.opt("wait_net"), 60.0).toInt().coerceIn(0, 600)
+                        val s = svc()
+                        val (ok, msg) = if (s == null) {
+                            false to "Accessibility is off for KeyPresser on the phone"
+                        } else {
+                            s.airplaneCycle(
+                                secs = secs,
+                                waitNet = wn,
+                                isStopped = { stopFlag || skipStep },
+                                onStatus = { stMsg -> status(stMsg) }
+                            )
+                        }
+                        status(msg)
+                        stepOk = ok
+                        log("seq ${c.loop} $sid airplane ${if (ok) "ok" else "fail"} $msg")
+                        addRead(
+                            c,
+                            msg,
+                            ok,
+                            "airplane",
+                            "on ${secs}s / net ${wn}s",
+                            if (ok) "continue" else st.optString("on_no", "Continue").lowercase()
+                        )
+                        if (!ok && st.optString("on_no", "Continue") == "Stop") {
+                            c.stopReason = msg
+                            onStepPic?.invoke(c.label, false, Proj.name)
+                            return "stop"
+                        }
+                        Remote.poke()
+                    }
                 }
                 updateCounts(c)
                 if (stopFlag) return "stop"

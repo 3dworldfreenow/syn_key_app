@@ -15,7 +15,7 @@ import kotlin.random.Random
 object K {
     val STEP_TYPES = listOf(
         "click", "key", "link", "wait", "read", "paste", "group", "find",
-        "count", "set", "if", "ai", "swipe", "app"
+        "count", "set", "if", "ai", "swipe", "app", "airplane"
     )
     val ACTIONS = listOf(
         "Continue", "Go to step", "Next loop", "Stop", "Next sequence",
@@ -383,6 +383,11 @@ object K {
                 return "🤖 $how → {${st.optString("save_as", "reply")}}" +
                     (if (rm == "only") "" else " (≥${st.optInt("min_words", 10)} words)") + br(st)
             }
+            "airplane" -> {
+                val s = fnum(st.opt("secs"), 20.0).toInt().coerceIn(1, 600)
+                val wn = fnum(st.opt("wait_net"), 60.0).toInt().coerceIn(0, 600)
+                return "✈ Airplane mode on $s s, then off · wait for internet up to $wn s"
+            }
             else -> "❓ $t"
         }
         if (t in listOf("click", "key", "group", "swipe") && (st.optString("times_expr").isNotEmpty() || st.optInt("times", 1) > 1))
@@ -504,6 +509,12 @@ object K {
                 if (st.has("ready") || st.has("ready_default")) {
                     if (st.optString("ready_mode") !in READY_MODES.keys) st.put("ready_mode", "fallback")
                 } else st.remove("ready_mode")
+            }
+            "airplane" -> {
+                st.put("secs", fnum(st.opt("secs"), 20.0).toInt().coerceIn(1, 600))
+                st.put("wait_net", fnum(st.opt("wait_net"), 60.0).toInt().coerceIn(0, 600))
+                val onNo = st.optString("on_no", "Continue")
+                st.put("on_no", if (onNo == "Stop") "Stop" else "Continue")
             }
         }
         for (s in listOf("yes", "no")) {

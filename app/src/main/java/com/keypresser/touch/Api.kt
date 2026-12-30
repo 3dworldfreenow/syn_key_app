@@ -190,6 +190,17 @@ object Api {
             "pause" -> { Engine.togglePause(); return ok() }
             "start_later" -> { val (o, m) = Sched.schedule(ctx, c); return if (o) ok(m) else no(m) }
             "cancel_later" -> { Sched.cancel(ctx); return ok("⏰ Timer cancelled") }
+            "airplane" -> {
+                val svc = KPService.inst ?: return no("Accessibility is off for KeyPresser on the phone")
+                if (Remote.airplaneBusy) return no("✈ airplane mode is already running")
+                val secs = c.optInt("secs", 20).coerceIn(1, 600)
+                val resume = c.optBoolean("resume", true)
+                main.post {
+                    activity?.goBack()
+                    main.postDelayed({ Remote.startAirplane(svc, secs, resume) }, 500)
+                }
+                return ok("✈ airplane mode on for $secs s - back soon")
+            }
             "select_seq" -> {
                 if (run) return busy()
                 if (i in 0 until Proj.seqs().length()) { Proj.data.put("cur", i); Proj.save(); Engine.rev++ }
