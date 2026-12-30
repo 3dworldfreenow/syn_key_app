@@ -64,6 +64,7 @@ object Recorder {
     private var pendingText = ""
     private var pendingKey = ""
     private var watcher: Runnable? = null
+    private var resetNote: Runnable? = null
 
     private const val MAX_STEPS = 300
     private const val MAX_DURATION_MS = 30L * 60L * 1000L
@@ -302,8 +303,22 @@ object Recorder {
 
     private fun updateCount() {
         main.post {
+            resetNote?.let { main.removeCallbacks(it); resetNote = null }
             val n = steps.size
             countView?.text = "⠿  ⏺ $n ${if (n == 1) "step" else "steps"}"
+        }
+    }
+
+    private fun showBarNote(msg: String) {
+        main.post {
+            countView?.text = "⠿  $msg"
+            resetNote?.let { main.removeCallbacks(it) }
+            val r = Runnable {
+                resetNote = null
+                if (recording) updateCount()
+            }
+            resetNote = r
+            main.postDelayed(r, 2500L)
         }
     }
 
@@ -357,11 +372,23 @@ object Recorder {
                 }
             }
             AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
-                val srcText = try { ev.source?.text?.toString() } catch (_: Throwable) { null }
+                val src = try { ev.source } catch (_: Throwable) { null }
+                val key = pkg + "|" + (try { src?.viewIdResourceName ?: "" } catch (_: Throwable) { "" }) +
+                    "|" + ev.className?.toString()
+                val isPw = ev.isPassword || (try { src?.isPassword == true } catch (_: Throwable) { false })
+                if (isPw) {
+                    if (pendingText.isNotEmpty() && pendingKey.isNotEmpty() && pendingKey != key) {
+                        flushTypedText()
+                    } else {
+                        pendingText = ""
+                        pendingKey = ""
+                    }
+                    showBarNote("🔒 password not recorded")
+                    return
+                }
+                val srcText = try { src?.text?.toString() } catch (_: Throwable) { null }
                 val evtText = ev.text?.joinToString("") ?: ""
                 val text = (if (!srcText.isNullOrEmpty()) srcText else evtText)
-                val key = pkg + "|" + (try { ev.source?.viewIdResourceName ?: "" } catch (_: Throwable) { "" }) +
-                    "|" + ev.className?.toString()
                 if (pendingText.isNotEmpty() && pendingKey.isNotEmpty() && pendingKey != key) {
                     flushTypedText()
                 }
