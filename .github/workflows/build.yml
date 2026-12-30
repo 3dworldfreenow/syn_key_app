@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write          # to publish the APK on the "latest" release
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -19,7 +22,20 @@ jobs:
           java-version: '17'
 
       # the GitHub runner already has the Android SDK (ANDROID_HOME)
-      - name: Debug signing key
+      - name: KeyPresser signing key (secret)
+        env:
+          KS_B64: ${{ secrets.KP_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/keypresser.jks"
+            echo "KP_KEYSTORE=$RUNNER_TEMP/keypresser.jks" >> "$GITHUB_ENV"
+            echo "SIGNED=1" >> "$GITHUB_ENV"
+            echo "✔ signed with the KeyPresser key"
+          else
+            echo "::warning::no KP_KEYSTORE_B64 secret - test key, not published"
+          fi
+
+      - name: Debug signing key (only when there is no KeyPresser key)
         run: |
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
@@ -31,6 +47,8 @@ jobs:
           fi
 
       - name: Build debug APK
+        env:
+          KP_KEYSTORE_PASS: ${{ secrets.KP_KEYSTORE_PASS }}
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
@@ -40,3 +58,18 @@ jobs:
         with:
           name: app-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      # ⬆ the server fetches this (KeyPresser.apk + version.json) and hands it
+      # to the phones. Only builds signed with the fixed key are published.
+      - name: Publish on the "latest" release
+        if: env.SIGNED == '1' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk KeyPresser.apk
+          N=${{ github.run_number }}
+          echo "{\"build\": $N, \"version\": \"2.$N\", \"apk\": \"KeyPresser.apk\", \"notes\": \"$(git log -1 --pretty=%s | tr -d '\"\\')\"}" > version.json
+          cat version.json
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest KeyPresser.apk version.json \
+            --title "KeyPresser for Android 2.$N" --notes "Build $N" --latest

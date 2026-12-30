@@ -10,16 +10,28 @@ android {
         applicationId = "com.aistudio.keypresser.mkrqzp"
         minSdk = 24
         targetSdk = 36
-        versionCode = 2
-        versionName = "2.2"
+        // the GitHub build number, so every new APK is newer (needed to update)
+        val run = (System.getenv("GITHUB_RUN_NUMBER") ?: "2").toInt()
+        versionCode = run
+        versionName = "2.$run"
     }
 
     signingConfigs {
         create("debugConfig") {
-            storeFile = file("${rootDir}/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+            // KeyPresser's own fixed key (GitHub secret) - the same key every
+            // build, or phones refuse the update. Without it: a test key.
+            val ks = System.getenv("KP_KEYSTORE")
+            if (ks != null && file(ks).exists()) {
+                storeFile = file(ks)
+                storePassword = System.getenv("KP_KEYSTORE_PASS")
+                keyAlias = "keypresser"
+                keyPassword = System.getenv("KP_KEYSTORE_PASS")
+            } else {
+                storeFile = file("${rootDir}/debug.keystore")
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
         }
     }
 
