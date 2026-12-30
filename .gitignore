@@ -1,1 +1,17 @@
-app/src/main/assets/main.html
+# Gradle caches & build outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+.build-outputs/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# IDE / OS
+.idea/
+*.iml
+.DS_Store
+local.properties

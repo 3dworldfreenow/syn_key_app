@@ -2,33 +2,21 @@ package com.keypresser.touch
 
 import android.graphics.Bitmap
 import android.graphics.Rect
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * Fast grayscale normalized cross-correlation (NCC) template matcher.
- * Supports optional multi-scale matching (0.67..1.5) and non-maximum suppression.
+ * Fast colour (R, G, B) normalized cross-correlation (NCC) template matcher.
+ * Averages per-channel scores across R, G and B (handling flat channels by colour
+ * closeness so e.g. a red arrow on white never matches a blue arrow on white).
+ * Uses half resolution for large regions and coarse-to-fine search for speed.
  */
 object PicMatch {
     private data class Candidate(val x: Int, val y: Int, val w: Int, val h: Int, val score: Double)
 
-    private fun toGray(bm: Bitmap, left: Int, top: Int, w: Int, h: Int): FloatArray {
-        val pixels = IntArray(w * h)
-        bm.getPixels(pixels, 0, w, left, top, w, h)
-        val out = FloatArray(w * h)
-        for (i in pixels.indices) {
-            val p = pixels[i]
-            val r = (p shr 16) and 0xFF
-            val g = (p shr 8) and 0xFF
-            val b = p and 0xFF
-            out[i] = 0.299f * r + 0.587f * g + 0.114f * b
-        }
-        return out
-    }
-
-    /** Integral image of sums and squared sums with (w+1)x(h+1) layout. */
     private class Integral(val g: FloatArray, val w: Int, val h: Int) {
         val stride = w + 1
         val sum = DoubleArray((w + 1) * (h + 1))
@@ -64,65 +52,123 @@ object PicMatch {
         }
     }
 
-    private fun nccAt(
+    private class Chan(val data: FloatArray, val ii: Integral)
+
+    private class TplChan(
+        val zero: FloatArray,
+        val norm: Double,
+        val mean: Double,
+        val isFlat: Boolean
+    )
+
+    private fun toRGB(bm: Bitmap, left: Int, top: Int, w: Int, h: Int): Array<FloatArray> {
+        val pixels = IntArray(w * h)
+        bm.getPixels(pixels, 0, w, left, top, w, h)
+        val r = FloatArray(w * h)
+        val g = FloatArray(w * h)
+        val b = FloatArray(w * h)
+        for (i in pixels.indices) {
+            val p = pixels[i]
+            r[i] = ((p shr 16) and 0xFF).toFloat()
+            g[i] = ((p shr 8) and 0xFF).toFloat()
+            b[i] = (p and 0xFF).toFloat()
+        }
+        return arrayOf(r, g, b)
+    }
+
+    private fun prepTpl(ch: FloatArray): TplChan {
+        val n = ch.size.toDouble()
+        var mean = 0.0
+        for (v in ch) mean += v
+        mean /= n
+        val z = FloatArray(ch.size)
+        var varSum = 0.0
+        for (i in ch.indices) {
+            val d = (ch[i] - mean).toFloat()
+            z[i] = d
+            varSum += d * d
+        }
+        val norm = sqrt(varSum)
+        // Treat very low per-pixel std (< ~2.5 levels) as a flat channel
+        val flat = norm / sqrt(n) < 2.5
+        return TplChan(z, norm, mean, flat)
+    }
+
+    private fun scoreChanAt(
         src: FloatArray, sw: Int, ii: Integral,
-        tplZero: FloatArray, tplNorm: Double, tplMean: Double,
-        tw: Int, th: Int, x: Int, y: Int
+        tpl: TplChan, tw: Int, th: Int, x: Int, y: Int
     ): Double {
         val n = (tw * th).toDouble()
         val s = ii.boxSum(x, y, tw, th)
         val s2 = ii.boxSq(x, y, tw, th)
-        val imgVar = s2 - (s * s) / n
-        if (imgVar < 1e-3) return 0.0
+        val imgVar = max(0.0, s2 - (s * s) / n)
         val imgMean = s / n
+        if (tpl.isFlat) {
+            val imgStd = sqrt(imgVar / n)
+            return (1.0 - (abs(imgMean - tpl.mean) + imgStd) / 80.0).coerceIn(-1.0, 1.0)
+        }
+        if (imgVar < 1e-3) return 0.0
         var dot = 0.0
+        val tz = tpl.zero
         for (ty in 0 until th) {
             val sOff = (y + ty) * sw + x
             val tOff = ty * tw
             for (tx in 0 until tw) {
-                dot += tplZero[tOff + tx] * (src[sOff + tx] - imgMean)
+                dot += tz[tOff + tx] * (src[sOff + tx] - imgMean)
             }
         }
-        val denom = tplNorm * sqrt(imgVar)
-        return if (denom <= 1e-6) 0.0 else (dot / denom).coerceIn(-1.0, 1.0)
+        val denom = tpl.norm * sqrt(imgVar)
+        val ncc = if (denom <= 1e-6) 0.0 else (dot / denom).coerceIn(-1.0, 1.0)
+        val meanDiff = abs(imgMean - tpl.mean)
+        val penalty = if (meanDiff <= 25.0) 0.0 else min(0.5, (meanDiff - 25.0) / 200.0)
+        return ncc * (1.0 - penalty)
+    }
+
+    private fun nccRgbAt(
+        chans: Array<Chan>, sw: Int,
+        tpls: Array<TplChan>, order: IntArray,
+        tw: Int, th: Int, x: Int, y: Int, minPossible: Double
+    ): Double {
+        val c0 = order[0]
+        val s0 = scoreChanAt(chans[c0].data, sw, chans[c0].ii, tpls[c0], tw, th, x, y)
+        // Early exit: remaining two channels can contribute at most 2.0 total
+        if (s0 + 2.0 < minPossible) return -1.0
+        val c1 = order[1]
+        val s1 = scoreChanAt(chans[c1].data, sw, chans[c1].ii, tpls[c1], tw, th, x, y)
+        if (s0 + s1 + 1.0 < minPossible) return -1.0
+        val c2 = order[2]
+        val s2 = scoreChanAt(chans[c2].data, sw, chans[c2].ii, tpls[c2], tw, th, x, y)
+        return (s0 + s1 + s2) / 3.0
     }
 
     private fun searchScale(
-        src: FloatArray, sw: Int, sh: Int, ii: Integral,
+        chans: Array<Chan>, sw: Int, sh: Int,
         tplBmp: Bitmap, tw: Int, th: Int,
         minScore: Double, offX: Int, offY: Int, invScale: Double
     ): List<Candidate> {
         if (tw < 6 || th < 6 || tw > sw || th > sh) return emptyList()
         val scaled = if (tplBmp.width == tw && tplBmp.height == th) tplBmp
         else Bitmap.createScaledBitmap(tplBmp, tw, th, true)
-        val tg = toGray(scaled, 0, 0, tw, th)
+        val rgb = toRGB(scaled, 0, 0, tw, th)
         if (scaled !== tplBmp) scaled.recycle()
 
-        val n = tg.size.toDouble()
-        var mean = 0.0
-        for (v in tg) mean += v
-        mean /= n
-        val tz = FloatArray(tg.size)
-        var varSum = 0.0
-        for (i in tg.indices) {
-            val d = (tg[i] - mean).toFloat()
-            tz[i] = d
-            varSum += d * d
-        }
-        val tplNorm = sqrt(varSum)
-        if (tplNorm < 1e-2) return emptyList()
+        val tpls = arrayOf(prepTpl(rgb[0]), prepTpl(rgb[1]), prepTpl(rgb[2]))
+        if (tpls[0].isFlat && tpls[1].isFlat && tpls[2].isFlat) return emptyList()
 
-        // Coarse pass then 1px refinement around strong candidates
+        // Evaluate the highest-variance channels first for fastest early-exit
+        val order = intArrayOf(0, 1, 2).sortedByDescending { tpls[it].norm }.toIntArray()
+
         val step = max(1, min(3, min(tw, th) / 14))
         val coarseThreshold = max(0.35, minScore - 0.18)
+        val coarseMinSum = coarseThreshold * 3.0
         val raw = mutableListOf<Candidate>()
-        var y = 0
         val maxY = sh - th
         val maxX = sw - tw
+        var y = 0
         while (y <= maxY) {
             var x = 0
             while (x <= maxX) {
-                val sc = nccAt(src, sw, ii, tz, tplNorm, mean, tw, th, x, y)
+                val sc = nccRgbAt(chans, sw, tpls, order, tw, th, x, y, coarseMinSum)
                 if (sc >= coarseThreshold) {
                     var bestSc = sc
                     var bx = x
@@ -135,7 +181,7 @@ object PicMatch {
                         for (ry in ry0..ry1) {
                             for (rx in rx0..rx1) {
                                 if (rx == x && ry == y) continue
-                                val rsc = nccAt(src, sw, ii, tz, tplNorm, mean, tw, th, rx, ry)
+                                val rsc = nccRgbAt(chans, sw, tpls, order, tw, th, rx, ry, bestSc * 3.0)
                                 if (rsc > bestSc) { bestSc = rsc; bx = rx; by = ry }
                             }
                         }
@@ -166,8 +212,8 @@ object PicMatch {
             val dup = keep.any { k ->
                 val kx = k.x + k.w / 2.0
                 val ky = k.y + k.h / 2.0
-                val dx = kotlin.math.abs(cx - kx)
-                val dy = kotlin.math.abs(cy - ky)
+                val dx = abs(cx - kx)
+                val dy = abs(cy - ky)
                 dx < max(c.w, k.w) * 0.5 && dy < max(c.h, k.h) * 0.5
             }
             if (!dup) keep += c
@@ -176,7 +222,7 @@ object PicMatch {
     }
 
     /**
-     * Finds all matches of [template] inside [screen] (optionally clipped to [area]).
+     * Finds all colour matches of [template] inside [screen] (optionally clipped to [area]).
      */
     fun find(
         screen: Bitmap,
@@ -193,11 +239,8 @@ object PicMatch {
         val cw = right - left
         val ch = bottom - top
 
-        // Downscale large regions for responsive matching on mobile
-        val workScale = when {
-            cw > 720 -> 0.5
-            else -> 1.0
-        }
+        // Downscale large regions by half for responsive matching on mobile
+        val workScale = if (cw > 720) 0.5 else 1.0
         val sw = max(1, (cw * workScale).roundToInt())
         val sh = max(1, (ch * workScale).roundToInt())
         val crop = if (left == 0 && top == 0 && cw == screen.width && ch == screen.height) screen
@@ -205,9 +248,13 @@ object PicMatch {
         val workBmp = if (sw == cw && sh == ch) crop else Bitmap.createScaledBitmap(crop, sw, sh, true)
         if (crop !== screen && crop !== workBmp) crop.recycle()
 
-        val srcGray = toGray(workBmp, 0, 0, sw, sh)
+        val srcRgb = toRGB(workBmp, 0, 0, sw, sh)
         if (workBmp !== screen) workBmp.recycle()
-        val ii = Integral(srcGray, sw, sh)
+        val chans = arrayOf(
+            Chan(srcRgb[0], Integral(srcRgb[0], sw, sh)),
+            Chan(srcRgb[1], Integral(srcRgb[1], sw, sh)),
+            Chan(srcRgb[2], Integral(srcRgb[2], sw, sh))
+        )
 
         val scales = if (multiScale) listOf(0.67, 0.8, 0.9, 1.0, 1.12, 1.25, 1.5) else listOf(1.0)
         val all = mutableListOf<Candidate>()
@@ -215,7 +262,7 @@ object PicMatch {
         for (sc in scales) {
             val tw = max(1, (template.width * workScale * sc).roundToInt())
             val th = max(1, (template.height * workScale * sc).roundToInt())
-            all += searchScale(srcGray, sw, sh, ii, template, tw, th, minScore, left, top, invScale)
+            all += searchScale(chans, sw, sh, template, tw, th, minScore, left, top, invScale)
         }
         val kept = nms(all)
         return kept.map {

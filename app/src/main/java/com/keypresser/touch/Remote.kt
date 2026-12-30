@@ -140,11 +140,9 @@ object Remote {
         val run = Engine.running
         val st = Engine.status
         val vars = JSONObject()
-        val lv = if (run) Engine.liveVars else Engine.lastVars
-        if (lv != null) {
-            if (!run) synchronized(Proj.lock) { for ((k, v) in Proj.rawVars().entries.take(60)) vars.put(k, v.take(200)) }
-            for ((k, v) in lv.entries.take(60)) vars.put(k, K.fmt(v).take(200))
-        } else synchronized(Proj.lock) { for ((k, v) in Proj.rawVars().entries.take(60)) vars.put(k, v.take(200)) }
+        val lv = if (run) Engine.liveVars else null
+        if (lv != null) for ((k, v) in lv.entries.take(60)) vars.put(k, K.fmt(v).take(200))
+        else synchronized(Proj.lock) { for ((k, v) in Proj.rawVars().entries.take(60)) vars.put(k, v.take(200)) }
         val counts = JSONObject()
         Engine.counts.split("·").map { it.trim() }.filter { it.isNotEmpty() }.forEach { p ->
             val i = p.lastIndexOf(' ')
@@ -445,7 +443,6 @@ object Remote {
                     val g = Proj.gvars(); val p = Proj.pvars()
                     if (g.has(nm) && !p.has(nm)) { g.put(nm, v); Store.saveSettings() } else { p.put(nm, v); Proj.save() }
                 }
-                Engine.lastVars?.let { Engine.lastVars = it.toMutableMap().apply { put(nm, v) } }
                 Engine.rev++
                 return true to (if (run) "$nm = $v (saved - used from the next run)" else "$nm = $v (saved)")
             }
@@ -454,7 +451,11 @@ object Remote {
                 if (KPService.inst == null) return false to "Accessibility is off for KeyPresser on the phone"
                 val raw = c.optJSONObject("step") ?: resolveStepPath(c.optJSONArray("path"), c.optBoolean("one_based", true))
                     ?: return false to "step not found"
-                val st = K.copy(raw)
+                val st = try {
+                    K.validateStep(raw)
+                } catch (e: Exception) {
+                    return false to "✖ ${e.message ?: "invalid step"}"
+                }
                 if (st.optString("type") != "wait") {
                     st.put("amin", 0).put("amax", 0)
                 }

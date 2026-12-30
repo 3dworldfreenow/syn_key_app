@@ -345,11 +345,34 @@ class KPService : AccessibilityService() {
         return if (rect.width() > 0 && rect.height() > 0) tap(rect.exactCenterX(), rect.exactCenterY()) else false
     }
 
+    private fun isShadeOpen(): Boolean {
+        return try {
+            if (findAirplaneTile() != null) return true
+            val dm = resources.displayMetrics
+            var h = dm.heightPixels
+            rootSize()?.let { h = it.second }
+            windows.any { w ->
+                val r = w.root ?: return@any false
+                if (r.packageName?.toString() != "com.android.systemui") return@any false
+                val b = Rect()
+                w.getBoundsInScreen(b)
+                b.height() > h / 3
+            }
+        } catch (_: Throwable) { false }
+    }
+
     private fun closeQS() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+            Thread.sleep(300)
+            return
+        }
         performGlobalAction(GLOBAL_ACTION_BACK)
-        Thread.sleep(250)
-        performGlobalAction(GLOBAL_ACTION_BACK)
-        Thread.sleep(250)
+        Thread.sleep(300)
+        if (isShadeOpen()) {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            Thread.sleep(250)
+        }
     }
 
     private fun hasValidatedInternet(): Boolean = try {
@@ -386,9 +409,19 @@ class KPService : AccessibilityService() {
 
         val wasOn = isTileOn(tile)
         if (!wasOn) {
-            // Turn ON
+            // Turn ON and verify it really went on (retry once if needed)
             clickTile(tile)
-            Thread.sleep(450)
+            Thread.sleep(600)
+            var onTile = findAirplaneTile()
+            if (onTile != null && !isTileOn(onTile)) {
+                clickTile(onTile, preferTap = true)
+                Thread.sleep(600)
+                onTile = findAirplaneTile()
+            }
+            if (onTile != null && !isTileOn(onTile)) {
+                closeQS()
+                return false to "✖ could not turn airplane mode on"
+            }
             closeQS()
 
             // Wait [dur] seconds (always proceed to turn OFF even if stop was requested)
