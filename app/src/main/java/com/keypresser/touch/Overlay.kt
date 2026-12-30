@@ -91,7 +91,9 @@ object Overlay {
         box.addView(r, LinearLayout.LayoutParams(panelW, LinearLayout.LayoutParams.WRAP_CONTENT))
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, wtype,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
             PixelFormat.TRANSLUCENT)
         lp.gravity = Gravity.TOP or Gravity.START
         lp.x = maxOf(0, dm.widthPixels - panelW - Ui.dp(app, 36))
@@ -139,6 +141,77 @@ object Overlay {
         ticker = null
         remove(panel)
         panel = null; statusView = null; cdView = null; pauseBtn = null
+    }
+
+    // ================================================================ schedule panel
+    private var schedPanel: View? = null
+    private var schedTicker: Runnable? = null
+
+    @SuppressLint("ClickableViewAccessibility")
+    fun showSchedPanel(ctx: Context) {
+        hideSchedPanel()
+        if (!Sched.active || !canDraw(ctx)) return
+        val (app, wtype) = host(ctx)
+        val wmgr = wm(app)
+        val box = Ui.col(app)
+        box.background = Ui.round(0xEE1E1B4B.toInt(), Ui.dp(app, 14).toFloat())
+        val p = Ui.dp(app, 10)
+        box.setPadding(p, p, p, p)
+        val title = Ui.label(app, "⠿  ⏰ Scheduled", 13f, true, 0xFFA5B4FC.toInt())
+        box.addView(title)
+        val cd = Ui.label(app, "⏰ Starts in …", 16f, true, Color.WHITE)
+        box.addView(cd)
+        val r = Ui.row(app)
+        val nb = Ui.button(app, "▶ Now", Ui.GREEN, size = 14f) { Sched.runNow(app) }
+        val cb = Ui.button(app, "✖ Cancel", Ui.RED, size = 14f) { Sched.cancel(app) }
+        r.addView(Ui.weight(nb)); r.addView(Ui.weight(cb))
+        val dm = app.resources.displayMetrics
+        val panelW = minOf(Ui.dp(app, 260), dm.widthPixels - Ui.dp(app, 40))
+        box.addView(r, LinearLayout.LayoutParams(panelW, LinearLayout.LayoutParams.WRAP_CONTENT))
+        var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        if (Sched.awake) flags = flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, wtype,
+            flags, PixelFormat.TRANSLUCENT
+        )
+        lp.gravity = Gravity.TOP or Gravity.START
+        lp.x = maxOf(0, dm.widthPixels - panelW - Ui.dp(app, 36))
+        lp.y = Ui.dp(app, 80)
+        var dx = 0f; var dy = 0f; var sx = 0; var sy = 0
+        title.setOnTouchListener { _, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> { dx = e.rawX; dy = e.rawY; sx = lp.x; sy = lp.y }
+                MotionEvent.ACTION_MOVE -> {
+                    lp.x = sx + (e.rawX - dx).toInt(); lp.y = sy + (e.rawY - dy).toInt()
+                    try { wmgr.updateViewLayout(box, lp) } catch (_: Exception) {}
+                }
+            }
+            true
+        }
+        try {
+            add(wmgr, box, lp)
+        } catch (_: Throwable) {
+            return
+        }
+        schedPanel = box
+        val tick = object : Runnable {
+            override fun run() {
+                if (schedPanel !== box) return
+                if (!Sched.active || Engine.running) { hideSchedPanel(); return }
+                val left = maxOf(0L, (Sched.atMs - System.currentTimeMillis() + 500L) / 1000L)
+                cd.text = "⏰ Starts in ${Sched.formatLeft(left)}"
+                ui.postDelayed(this, 500)
+            }
+        }
+        schedTicker = tick
+        ui.post(tick)
+    }
+
+    fun hideSchedPanel() {
+        schedTicker?.let { ui.removeCallbacks(it) }
+        schedTicker = null
+        remove(schedPanel)
+        schedPanel = null
     }
 
     // ================================================================ picker

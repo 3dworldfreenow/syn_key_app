@@ -2,12 +2,18 @@ package com.keypresser.touch
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * The same little "server" the PC window talks to (/api/state, /api/cmd …),
@@ -89,6 +95,8 @@ object Api {
             .put("bg_close", true).put("autostart", false).put("update", JSONObject.NULL).put("updating", JSONObject.NULL)
             .put("mode", "sequence").put("android", true)
             .put("access", KPService.inst != null)
+            .put("sched", Sched.json() ?: JSONObject.NULL)
+            .put("ai", Engine.lastAi ?: JSONObject.NULL)
             .put("timers", JSONObject().put("key_on", false).put("key", "").put("kmin", "").put("kmax", "").put("limit", "")
                 .put("points_on", false).put("restore", false).put("points", JSONArray()).put("links_on", false)
                 .put("links", JSONArray()).put("hide", false))
@@ -180,6 +188,8 @@ object Api {
             "start" -> { if (!run) main.post { activity?.startRun() ?: Engine.start(ctx) }; return ok() }
             "stop" -> { Engine.stop(); return ok() }
             "pause" -> { Engine.togglePause(); return ok() }
+            "start_later" -> { val (o, m) = Sched.schedule(ctx, c); return if (o) ok(m) else no(m) }
+            "cancel_later" -> { Sched.cancel(ctx); return ok("⏰ Timer cancelled") }
             "select_seq" -> {
                 if (run) return busy()
                 if (i in 0 until Proj.seqs().length()) { Proj.data.put("cur", i); Proj.save(); Engine.rev++ }
@@ -397,6 +407,67 @@ object Api {
                 activity?.goBack()
                 main.postDelayed({ Overlay.box(ctx) { r -> finish(if (r == null) JSONObject() else JSONObject()
                     .put("x", r.centerX()).put("y", r.centerY()).put("aw", r.width()).put("ah", r.height())) } }, 500)
+            }
+            "cut" -> {
+                if (Build.VERSION.SDK_INT < 30) {
+                    jobs[id] = JSONObject().put("done", true).put("error", "cutting a picture needs Android 11 or newer")
+                } else if (KPService.inst == null) {
+                    jobs[id] = JSONObject().put("done", true).put("error", "Turn on Accessibility for KeyPresser first")
+                } else main.post {
+                    activity?.goBack()
+                    main.postDelayed({
+                        Overlay.box(ctx) { r ->
+                            if (r == null) finish(JSONObject())
+                            else main.postDelayed({
+                                Thread {
+                                    try {
+                                        val svc = KPService.inst
+                                        if (svc == null) {
+                                            finish(JSONObject().put("error", "Turn on Accessibility for KeyPresser first"))
+                                            return@Thread
+                                        }
+                                        var bm: Bitmap? = null
+                                        for (attempt in 0 until 3) {
+                                            val latch = CountDownLatch(1)
+                                            var got: Bitmap? = null
+                                            svc.shot { got = it; latch.countDown() }
+                                            latch.await(5, TimeUnit.SECONDS)
+                                            if (got != null) { bm = got; break }
+                                            if (attempt < 2) Thread.sleep(1100)
+                                        }
+                                        val full = bm
+                                        if (full == null) {
+                                            finish(JSONObject().put("error", "Could not take a screenshot"))
+                                            return@Thread
+                                        }
+                                        val x1 = r.left.coerceIn(0, full.width - 1)
+                                        val y1 = r.top.coerceIn(0, full.height - 1)
+                                        val x2 = r.right.coerceIn(x1 + 1, full.width)
+                                        val y2 = r.bottom.coerceIn(y1 + 1, full.height)
+                                        val cw = x2 - x1
+                                        val ch = y2 - y1
+                                        val crop = Bitmap.createBitmap(full, x1, y1, cw, ch)
+                                        val out = ByteArrayOutputStream()
+                                        crop.compress(Bitmap.CompressFormat.PNG, 100, out)
+                                        val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                                        if (crop !== full) crop.recycle()
+                                        full.recycle()
+                                        finish(
+                                            JSONObject()
+                                                .put("img", b64)
+                                                .put("w", cw)
+                                                .put("h", ch)
+                                                .put("x", (x1 + x2) / 2)
+                                                .put("y", (y1 + y2) / 2)
+                                        )
+                                    } catch (e: Exception) {
+                                        finish(JSONObject().put("error", "cut failed: ${e.message}"))
+                                    }
+                                }.start()
+                            }, 250)
+                        }
+                    }, 500)
+                }
             }
             "show" -> main.post {
                 activity?.goBack()

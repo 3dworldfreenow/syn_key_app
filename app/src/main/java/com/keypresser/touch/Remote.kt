@@ -1,16 +1,20 @@
 package com.keypresser.touch
 
+import android.app.KeyguardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.CountDownLatch
@@ -18,6 +22,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+import kotlin.math.abs
 
 /**
  * ☁ The phone talks to your KeyPresser server exactly like a PC does:
@@ -48,6 +53,9 @@ object Remote {
     val token get() = cfg().optString("token").trim()
     val on get() = cfg().optBoolean("on") && url.isNotEmpty() && token.isNotEmpty()
     val keys get() = cfg().optBoolean("keys")
+    val stepPicsMode: String
+        get() = Store.settings.optString("steppics", "off").lowercase()
+            .let { if (it in setOf("off", "fail", "every")) it else "off" }
 
     fun save(c: JSONObject) {
         Store.settings.put("remote", JSONObject().put("url", c.optString("url").trim())
@@ -66,6 +74,7 @@ object Remote {
         thread("kp hb") { hbLoop() }
         thread("kp wait") { waitLoop() }
         thread("kp shot") { shotLoop() }
+        thread("kp watch") { watchLoop() }
         thread("kp input") { while (true) { val c2 = inq.take(); run(c2) } }
     }
 
@@ -130,9 +139,11 @@ object Remote {
         val run = Engine.running
         val st = Engine.status
         val vars = JSONObject()
-        val lv = if (run) Engine.liveVars else null
-        if (lv != null) for ((k, v) in lv.entries.take(60)) vars.put(k, K.fmt(v).take(200))
-        else synchronized(Proj.lock) { for ((k, v) in Proj.rawVars().entries.take(60)) vars.put(k, v.take(200)) }
+        val lv = if (run) Engine.liveVars else Engine.lastVars
+        if (lv != null) {
+            if (!run) synchronized(Proj.lock) { for ((k, v) in Proj.rawVars().entries.take(60)) vars.put(k, v.take(200)) }
+            for ((k, v) in lv.entries.take(60)) vars.put(k, K.fmt(v).take(200))
+        } else synchronized(Proj.lock) { for ((k, v) in Proj.rawVars().entries.take(60)) vars.put(k, v.take(200)) }
         val counts = JSONObject()
         Engine.counts.split("·").map { it.trim() }.filter { it.isNotEmpty() }.forEach { p ->
             val i = p.lastIndexOf(' ')
@@ -149,8 +160,10 @@ object Remote {
             .put("error", if (st.startsWith("✖")) st else "")
             .put("vars", vars).put("counts", counts)
             .put("projects", JSONArray(Store.list())).put("keys_allowed", keys)
-            .put("steppics", "off").put("started", if (run) Engine.startedAt else JSONObject.NULL)
+            .put("steppics", stepPicsMode).put("started", if (run) Engine.startedAt else JSONObject.NULL)
             .put("live", live).put("access", KPService.inst != null).put("update", JSONObject.NULL)
+            .put("ai", Engine.lastAi ?: JSONObject.NULL)
+            .put("sched", Sched.json() ?: JSONObject.NULL)
     }
 
     // ------------------------------------------------------------ loops
@@ -175,6 +188,19 @@ object Remote {
         }
     }
 
+    private fun watchLoop() {
+        var prev = "${Engine.running}|${Engine.paused}|${Engine.liveStep}|${Engine.status}|${Sched.atMs}"
+        while (true) {
+            Thread.sleep(250)
+            if (!on) continue
+            val cur = "${Engine.running}|${Engine.paused}|${Engine.liveStep}|${Engine.status}|${Sched.atMs}"
+            if (cur != prev) {
+                prev = cur
+                poke()
+            }
+        }
+    }
+
     private fun apply(r: JSONObject) {
         val was = live
         live = r.optBoolean("live")
@@ -184,7 +210,7 @@ object Remote {
         val cmds = r.optJSONArray("cmds") ?: return
         for (i in 0 until cmds.length()) {
             val c = cmds.optJSONObject(i) ?: continue
-            if (c.optString("cmd") in setOf("key", "type", "click", "scroll")) inq.put(c)
+            if (c.optString("cmd") in setOf("key", "type", "click", "scroll", "swipe")) inq.put(c)
             else Thread { run(c) }.start()
         }
     }
@@ -210,19 +236,50 @@ object Remote {
         }
     }
 
-    /** JPEG of the screen, at most [maxW] wide (0 = full size). */
+    /** JPEG of the screen, at most [maxW] wide (0 = full size). Retries up to 3 times, 1.1 s apart. */
     fun picture(maxW: Int, q: Int): Pair<ByteArray, String>? {
+        if (Build.VERSION.SDK_INT < 30) return null
         val s = KPService.inst ?: return null
-        val l = CountDownLatch(1)
         var bm: Bitmap? = null
-        s.shot { bm = it; l.countDown() }
-        l.await(5, TimeUnit.SECONDS)
+        for (attempt in 0 until 3) {
+            val l = CountDownLatch(1)
+            var got: Bitmap? = null
+            s.shot { got = it; l.countDown() }
+            l.await(5, TimeUnit.SECONDS)
+            if (got != null) { bm = got; break }
+            if (attempt < 2) Thread.sleep(1100)
+        }
         val b = bm ?: return null
         val size = "${b.width}x${b.height}"
         val sc = if (maxW > 0 && b.width > maxW) Bitmap.createScaledBitmap(b, maxW, b.height * maxW / b.width, true) else b
         val out = ByteArrayOutputStream()
         sc.compress(Bitmap.CompressFormat.JPEG, q, out)
+        if (sc !== b) sc.recycle()
+        b.recycle()
         return out.toByteArray() to size
+    }
+
+    fun sendRunReport(rep: JSONObject) {
+        if (!on) return
+        Thread({
+            try { http("POST", "/api/runresult", json(rep), timeout = 30) }
+            catch (e: Exception) { err = "run report: ${e.message}" }
+        }, "kp runresult").apply { isDaemon = true; start() }
+    }
+
+    fun maybeSendStepPic(label: String, ok: Boolean, project: String) {
+        if (!on || Build.VERSION.SDK_INT < 30 || KPService.inst == null) return
+        val mode = stepPicsMode
+        if (mode == "off" || (mode == "fail" && ok)) return
+        Thread({
+            try {
+                val (img, _) = picture(960, 55) ?: return@Thread
+                val encLabel = URLEncoder.encode(label.take(120), "UTF-8")
+                val encProj = URLEncoder.encode(project.take(120), "UTF-8")
+                val path = "/api/steppic?label=$encLabel&ok=${if (ok) 1 else 0}&project=$encProj"
+                http("POST", path, img, "image/jpeg", timeout = 30)
+            } catch (e: Exception) { err = "step pic: ${e.message}" }
+        }, "kp steppic").apply { isDaemon = true; start() }
     }
 
     // ------------------------------------------------------------ commands
@@ -277,8 +334,8 @@ object Remote {
         try {
             val s = KPService.inst
             when (n) {
-                "key", "type", "click", "scroll" -> {
-                    if (!keys) return ack(c, false, "remote taps are OFF on this phone (☁ Connect → Allow)")
+                "key", "type", "click", "scroll", "swipe" -> {
+                    if (!keys) return ack(c, false, "remote taps are OFF on this phone")
                     if (s == null) return ack(c, false, "Accessibility is off for KeyPresser on the phone")
                     val dm = ctx.resources.displayMetrics
                     var (w, h) = dm.widthPixels to dm.heightPixels
@@ -291,6 +348,16 @@ object Remote {
                             val x = (c.optDouble("fx", 0.5) * w).toFloat(); val y = (c.optDouble("fy", 0.5) * h).toFloat()
                             val d = (if (dy > 0) 1 else -1) * minOf(h * 0.35f, 120f * Math.abs(dy))
                             s.swipe(x, (y - d / 2).coerceIn(5f, h - 5f), x, (y + d / 2).coerceIn(5f, h - 5f), 300); "scroll $dy"
+                        }
+                        "swipe" -> {
+                            val x1 = (c.optDouble("fx", 0.5).coerceIn(0.0, 1.0) * w).toFloat()
+                            val y1 = (c.optDouble("fy", 0.5).coerceIn(0.0, 1.0) * h).toFloat()
+                            val x2 = (c.optDouble("fx2", 0.5).coerceIn(0.0, 1.0) * w).toFloat()
+                            val y2 = (c.optDouble("fy2", 0.5).coerceIn(0.0, 1.0) * h).toFloat()
+                            val ms = c.optLong("ms", 350L).coerceIn(150L, 1500L)
+                            val dir = if (abs(x2 - x1) > abs(y2 - y1)) (if (x2 >= x1) "→" else "←") else (if (y2 >= y1) "↓" else "↑")
+                            if (!s.swipe(x1, y1, x2, y2, ms)) return ack(c, false, "swipe failed")
+                            "swipe $dir"
                         }
                         else -> {
                             val x = (c.optDouble("fx") * w).toFloat(); val y = (c.optDouble("fy") * h).toFloat()
@@ -368,11 +435,93 @@ object Remote {
                     val g = Proj.gvars(); val p = Proj.pvars()
                     if (g.has(nm) && !p.has(nm)) { g.put(nm, v); Store.saveSettings() } else { p.put(nm, v); Proj.save() }
                 }
+                Engine.lastVars?.let { Engine.lastVars = it.toMutableMap().apply { put(nm, v) } }
                 Engine.rev++
                 return true to (if (run) "$nm = $v (saved - used from the next run)" else "$nm = $v (saved)")
             }
-            "steppics" -> return false to "📷 step pictures are not on the phone yet"
-            "skip_step", "next_loop", "goto_step" -> return false to "not on the phone yet"
+            "run_step" -> {
+                if (run) return false to "KeyPresser is running - stop it first"
+                if (KPService.inst == null) return false to "Accessibility is off for KeyPresser on the phone"
+                val raw = c.optJSONObject("step") ?: resolveStepPath(c.optJSONArray("path"), c.optBoolean("one_based", true))
+                    ?: return false to "step not found"
+                val st = K.copy(raw)
+                if (st.optString("type") != "wait") {
+                    st.put("amin", 0).put("amax", 0)
+                }
+                val delay = if (c.has("delay")) c.optInt("delay", 0).coerceAtLeast(0) else 0
+                val title = st.optString("name").ifBlank {
+                    try { K.describe(st) } catch (_: Exception) { st.optString("type") }
+                }
+                val seq = JSONObject().put("name", title).put("loops", "1").put("steps", JSONArray().put(st))
+                val spec = Engine.RunReportSpec(c.optString("id"), title, st.optString("type"))
+                onMain {
+                    val a = Api.activity
+                    if (a != null) a.startRun(seq, true, delay, spec)
+                    else { Overlay.showPanel(ctx); Engine.start(ctx, seq, true, delay, spec) }
+                }
+                return true to "▶ running once: $title"
+            }
+            "start_later" -> return Sched.schedule(ctx, c)
+            "cancel_later" -> {
+                Sched.cancel(ctx)
+                return true to "⏰ timer cancelled"
+            }
+            "wake" -> {
+                val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+                val wl = try {
+                    @Suppress("DEPRECATION")
+                    pm.newWakeLock(
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
+                        "keypresser:wake"
+                    ).apply { acquire(5000L) }
+                } catch (_: Throwable) { null }
+                try {
+                    val i = Intent(ctx, WakeActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                    ctx.startActivity(i)
+                } catch (_: Throwable) {}
+                Thread.sleep(700)
+                val km = ctx.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+                val locked = try {
+                    if (Build.VERSION.SDK_INT >= 22) km.isKeyguardLocked else km.inKeyguardRestrictedInputMode()
+                } catch (_: Throwable) { false }
+                val secure = try {
+                    if (Build.VERSION.SDK_INT >= 23) km.isDeviceSecure else km.isKeyguardSecure
+                } catch (_: Throwable) { false }
+                try { wl?.let { if (it.isHeld) it.release() } } catch (_: Throwable) {}
+                if (!locked) return true to "screen is on"
+                if (secure) return true to "screen on - the phone has a PIN, unlock it by hand"
+                val svc = KPService.inst ?: return true to "screen on - turn on Accessibility to swipe up"
+                val dm = ctx.resources.displayMetrics
+                var (w, h) = dm.widthPixels to dm.heightPixels
+                svc.rootSize()?.let { w = it.first; h = it.second }
+                svc.swipe(w * 0.5f, h * 0.82f, w * 0.5f, h * 0.22f, 300L)
+                return true to "screen on - unlocked"
+            }
+            "steppics" -> {
+                val mode = c.optString("mode", "off").lowercase().trim()
+                if (mode !in setOf("off", "fail", "every")) return false to "mode must be off, fail or every"
+                Store.settings.put("steppics", mode)
+                Store.saveSettings()
+                return true to "step pictures: $mode"
+            }
+            "skip_step" -> {
+                if (!run) return false to "not running"
+                Engine.skipCurrentStep()
+                return true to "skipping step"
+            }
+            "next_loop" -> {
+                if (!run) return false to "not running"
+                Engine.jumpNextLoop()
+                return true to "jumping to next loop"
+            }
+            "goto_step" -> {
+                if (!run) return false to "not running"
+                val n0 = c.optInt("n", -1)
+                if (n0 < 1) return false to "bad step number"
+                Engine.jumpToStep(n0)
+                return true to "going to step $n0"
+            }
             "check_update", "update_app" -> return false to "phone updates come in the next stage"
             "get_file" -> {
                 val f = filePath(c.optString("path"))
@@ -404,6 +553,24 @@ object Remote {
             }
         }
         return false to "unknown command"
+    }
+
+    private fun resolveStepPath(path: JSONArray?, oneBased: Boolean): JSONObject? {
+        if (path == null || path.length() == 0) return null
+        synchronized(Proj.lock) {
+            var arr = Proj.steps()
+            var step: JSONObject? = null
+            for (k in 0 until path.length()) {
+                val rawIdx = path.optInt(k, -1)
+                val idx = if (oneBased) rawIdx - 1 else rawIdx
+                if (idx !in 0 until arr.length()) return null
+                step = arr.optJSONObject(idx) ?: return null
+                if (k < path.length() - 1) {
+                    arr = step.optJSONArray("steps") ?: return null
+                }
+            }
+            return step
+        }
     }
 
     /** ✔ Test connection with these settings (does not save them). */

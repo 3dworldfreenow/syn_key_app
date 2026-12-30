@@ -117,6 +117,9 @@ object K {
         }.replace("\\n", "\n")
     }
 
+    fun placeholders(text: String): List<String> =
+        PH_RE.findAll(text).map { it.groupValues[1] }.distinct().toList()
+
     // ------------------------------------------------------------ matching
     fun kwList(kw: String?): List<String> {
         val parts = (kw ?: "").split(Regex("[|\n]")).map { it.trim() }.filter { it.isNotEmpty() }
@@ -137,6 +140,17 @@ object K {
     }
 
     fun pairMatches(mode: String, find: String, text: String): Boolean = kwMatch(mode, find, text)
+
+    /** Split '✖ But not' words on '|' or newlines. */
+    fun notList(notKw: String?): List<String> =
+        (notKw ?: "").split(Regex("[|\n]")).map { it.trim() }.filter { it.isNotEmpty() }
+
+    /** True if the WHOLE screen text contains any excluded word (case-insensitive). */
+    fun isExcluded(text: String, notKw: String?): Boolean {
+        val list = notList(notKw)
+        if (list.isEmpty()) return false
+        return list.any { text.contains(it, ignoreCase = true) }
+    }
 
     /** Read step rule. */
     fun textMatches(st: JSONObject, text: String): Boolean {
@@ -310,12 +324,23 @@ object K {
                 var w = st.optString("which", "first")
                 if (w == "number") w = "#${st.optInt("n", 1)}"
                 if (w == "next to word") w = "next to “${st.optString("near")}”"
-                return "🎯 Find & tap" + (if (ch < 100) " (🎲 ${fmt(ch)}%)" else "") +
-                    ": ${st.optString("fmode", "contains")} “${st.optString("keyword")}” · $w" + br(st)
+                val verb = if (st.optString("button", "Left") == "None") "Find (no tap)" else "Find & tap"
+                val what = if (st.optString("look") == "picture") {
+                    val cf = fnum(st.opt("conf"), 85.0).toInt().coerceIn(50, 100)
+                    "🖼 picture (${cf}%)" + (if (st.optBoolean("scales")) " any size" else "")
+                } else {
+                    val nk = st.optString("not_kw").trim()
+                    "${st.optString("fmode", "contains")} “${st.optString("keyword")}”" +
+                        (if (nk.isNotEmpty()) " but not “$nk”" else "")
+                }
+                return "🎯 $verb" + (if (ch < 100) " (🎲 ${fmt(ch)}%)" else "") +
+                    ": $what · $w" + br(st)
             }
             "count" -> {
                 val nm = st.optString("save_as", "count")
-                return "🔢 $nm = " + (if (st.optString("by") == "read") "read number" else "count “${st.optString("keyword")}”") +
+                val nk = st.optString("not_kw").trim()
+                return "🔢 $nm = " + (if (st.optString("by") == "read") "read number"
+                    else "count “${st.optString("keyword")}”" + (if (nk.isNotEmpty()) " but not “$nk”" else "")) +
                     when (st.optString("use")) {
                         "step" -> " · run step ${st.optInt("use_step", 1)} × ${st.optString("use_n").ifEmpty { nm }}"
                         "seq" -> " · run “${st.optString("use_seq")}” × ${st.optString("use_n").ifEmpty { nm }}"
@@ -415,8 +440,14 @@ object K {
                     bad("save the number as: one word, like n or unread")
             }
             "find" -> {
-                if (st.optString("keyword").isBlank()) bad("type the word to find")
-                if (st.optString("fmode") == "regex") regexOk(st.optString("keyword"))
+                if (st.optString("look") == "picture") {
+                    if (st.optString("img").isBlank()) bad("cut a picture to find")
+                    st.put("conf", fnum(st.opt("conf"), 85.0).toInt().coerceIn(50, 100))
+                } else {
+                    if (st.optString("keyword").isBlank()) bad("type the word to find")
+                    if (st.optString("fmode") == "regex") regexOk(st.optString("keyword"))
+                }
+                if (st.has("not_kw")) st.put("not_kw", st.optString("not_kw").trim())
                 val ch = fnum(st.opt("chance"), 100.0).coerceIn(0.0, 100.0)
                 if (ch < 100) st.put("chance", ch) else st.remove("chance")
             }
@@ -424,6 +455,7 @@ object K {
                 if (!VAR_RE.matches(st.optString("save_as"))) bad("save it as: one word, like count")
                 if (st.optString("by", "count") == "count" && st.optString("keyword").isBlank()) bad("type the word to count")
                 if (st.optString("by") == "read") st.put("fmode", "regex")
+                if (st.has("not_kw")) st.put("not_kw", st.optString("not_kw").trim())
                 if (st.optString("use_n").isNotEmpty()) formulaOk(st.optString("use_n"), "N")
             }
             "paste" -> if (st.optString("source") == "ocr") {

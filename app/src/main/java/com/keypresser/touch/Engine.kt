@@ -3,24 +3,35 @@ package com.keypresser.touch
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Rect
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.floor
 import kotlin.random.Random
 
 /** Runs projects like KeyPresser on the PC (same steps, same rules). */
 object Engine {
+    data class RunReportSpec(val id: String, val title: String, val type: String)
+
     @Volatile var running = false
     @Volatile var paused = false
     @Volatile var stopFlag = false
+    @Volatile var skipStep = false
+    @Volatile var nextLoopFlag = false
+    @Volatile var gotoStep = -1           // 0-based target index for top-level exec, -1 = none
     @Volatile var status = "Ready"
     @Volatile var now = -1                // step being run (top level)
     @Volatile var rev = 0
@@ -29,6 +40,8 @@ object Engine {
     @Volatile var cd: Triple<Long, Double, String>? = null   // end ms, total, what
     @Volatile var read: JSONObject? = null
     @Volatile var liveVars: Map<String, Any>? = null
+    @Volatile var lastVars: Map<String, Any>? = null
+    @Volatile var lastAi: JSONObject? = null
     @Volatile var counts = ""
     var logFile: File? = null
     var appCtx: Context? = null
@@ -37,22 +50,37 @@ object Engine {
     @Volatile var startedAt = 0.0
     var onStart: (() -> Unit)? = null
     var onDone: ((String) -> Unit)? = null
+    var onStepPic: ((label: String, ok: Boolean, project: String) -> Unit)? = null
+    var onRunReport: ((JSONObject) -> Unit)? = null
 
     fun log(s: String) {
         val f = logFile ?: return
         try { f.appendText("%.3f %s\n".format(System.currentTimeMillis() / 1000.0, s)) } catch (_: Exception) {}
     }
 
-    fun start(ctx: Context, only: JSONObject? = null, test: Boolean = false, delay: Int? = null) {
+    fun start(
+        ctx: Context,
+        only: JSONObject? = null,
+        test: Boolean = false,
+        delay: Int? = null,
+        report: RunReportSpec? = null
+    ) {
         if (running) return
         appCtx = ctx.applicationContext
-        stopFlag = false; paused = false; running = true; startedAt = System.currentTimeMillis() / 1000.0
+        if (!test) Sched.cancel(ctx.applicationContext, quiet = true)
+        stopFlag = false; paused = false; skipStep = false; nextLoopFlag = false; gotoStep = -1
+        running = true; startedAt = System.currentTimeMillis() / 1000.0
         read = null; liveStep = ""; liveDesc = ""; cd = null; rev++
-        Thread({ Run(ctx.applicationContext, only, test, delay).go() }, "KeyPresser run").start()
+        Sched.acquireWakeLock(ctx.applicationContext)
+        main.post { Api.activity?.refreshKeepScreenOn() }
+        Thread({ Run(ctx.applicationContext, only, test, delay, report).go() }, "KeyPresser run").start()
     }
 
-    fun stop() { stopFlag = true; paused = false }
-    fun togglePause() { if (running) paused = !paused }
+    fun stop() { stopFlag = true; paused = false; skipStep = false; nextLoopFlag = false; gotoStep = -1 }
+    fun togglePause() { if (running) { paused = !paused; rev++ } }
+    fun skipCurrentStep() { if (running) { skipStep = true; paused = false } }
+    fun jumpNextLoop() { if (running) { nextLoopFlag = true; skipStep = true; paused = false } }
+    fun jumpToStep(oneBased: Int) { if (running && oneBased >= 1) { gotoStep = oneBased - 1; skipStep = true; paused = false } }
 
     fun gemini(key: String?, path: String, body: JSONObject?): JSONObject {
         val k = (key ?: Store.settings.optString("gemini_key")).trim()
@@ -105,9 +133,14 @@ object Engine {
     }
 
     // ------------------------------------------------------------ one run
-    private class Ctx(val seqs: JSONArray, var cur: Int, val test: Boolean) {
+    private class Ctx(val seqs: JSONArray, var cur: Int, val test: Boolean, val report: RunReportSpec?) {
         val vars = HashMap<String, Any>()
         val raw = HashMap<String, String>()
+        val aiErrs = HashMap<String, String>()
+        val knownVars = HashSet<String>()
+        val did = mutableListOf<String>()
+        val reads = mutableListOf<JSONObject>()
+        var startVars: Map<String, String> = emptyMap()
         var loop = 1; var total = "∞"; var sname = ""
         var stopReason = ""; var depth = 0
         val n = HashMap<String, Int>()
@@ -115,20 +148,62 @@ object Engine {
         var label = ""
     }
 
+    private fun collectProducedVars(steps: JSONArray?, out: MutableSet<String>) {
+        if (steps == null) return
+        for (i in 0 until steps.length()) {
+            val st = steps.optJSONObject(i) ?: continue
+            when (st.optString("type")) {
+                "ai" -> out += st.optString("save_as", "reply").ifBlank { "reply" }
+                "read" -> st.optString("save_as").takeIf { it.isNotBlank() }?.let { out += it }
+                "count" -> out += st.optString("save_as", "count").ifBlank { "count" }
+                "set" -> st.optString("var").takeIf { it.isNotBlank() }?.let { out += it }
+                "group" -> collectProducedVars(st.optJSONArray("steps"), out)
+            }
+            for (side in listOf("yes_set", "no_set")) {
+                st.optJSONObject(side)?.optString("var")?.takeIf { it.isNotBlank() }?.let { out += it }
+            }
+        }
+    }
+
     private class Halt : Exception()
 
-    private class Run(val ctx: Context, val only: JSONObject?, val test: Boolean, val delay0: Int?) {
+    private class Run(
+        val ctx: Context,
+        val only: JSONObject?,
+        val test: Boolean,
+        val delay0: Int?,
+        val report: RunReportSpec?
+    ) {
+        private var curCtx: Ctx? = null
         fun svc(): KPService? = KPService.inst
 
-        fun status(s: String) { status = s; rev++ }
+        fun status(s: String) {
+            status = s; rev++
+            val c = curCtx
+            if (c?.report != null && s.isNotBlank() && c.did.size < 200) {
+                if (c.did.lastOrNull() != s) c.did += s
+            }
+        }
 
-        fun gate() { while (paused && !stopFlag) Thread.sleep(50) }
+        private fun addRead(c: Ctx, text: String, ok: Boolean, src: String, rule: String, action: String) {
+            read = JSONObject().put("text", text.take(240)).put("ok", ok).put("action", action)
+            if (c.report != null && c.reads.size < 100) {
+                c.reads += JSONObject()
+                    .put("text", text.take(500))
+                    .put("ok", ok)
+                    .put("src", src)
+                    .put("rule", rule)
+                    .put("action", action)
+            }
+        }
+
+        fun gate() { while (paused && !stopFlag && !skipStep) Thread.sleep(50) }
 
         /** Wait that freezes while paused and shows a countdown. */
         fun waitSec(sec: Double, what: String) {
             var left = sec
             var last = SystemClock.uptimeMillis()
-            while (left > 0 && !stopFlag) {
+            while (left > 0 && !stopFlag && !skipStep) {
                 cd = Triple(System.currentTimeMillis() + (left * 1000).toLong(), sec, (if (paused) "⏸ paused · " else "") + what)
                 Thread.sleep(40)
                 val t = SystemClock.uptimeMillis()
@@ -146,18 +221,30 @@ object Engine {
         fun go() {
             val sv = Proj.data
             val seqs = if (only != null) JSONArray().put(only) else JSONArray(sv.getJSONArray("seqs").toString())
-            val c = Ctx(seqs, if (only != null) 0 else Proj.cur(), test)
+            val c = Ctx(seqs, if (only != null) 0 else Proj.cur(), test, report)
+            curCtx = c
+            // Gather all variable names produced anywhere in the project (and only-step)
+            val allSeqs = sv.optJSONArray("seqs")
+            if (allSeqs != null) {
+                for (i in 0 until allSeqs.length()) {
+                    collectProducedVars(allSeqs.optJSONObject(i)?.optJSONArray("steps"), c.knownVars)
+                }
+            }
+            if (only != null) collectProducedVars(only.optJSONArray("steps"), c.knownVars)
+
             for ((k, v) in Proj.rawVars()) {
                 c.raw[k] = v
                 val vals = K.varValues(v)
                 c.vars[k] = K.varNum(vals.firstOrNull() ?: "")
             }
+            c.startVars = c.vars.mapValues { K.fmt(it.value) }
             liveVars = HashMap(c.vars)
+            val t0 = SystemClock.elapsedRealtime()
             var reason = ""
             try {
                 onStart?.let { main.post(it) }
                 val delay = delay0 ?: Store.settings.optString("delay", "3").toIntOrNull() ?: 3
-                if (delay > 0 && !test) waitSec(delay.toDouble(), "starting in")
+                if (delay > 0 && (!test || report != null)) waitSec(delay.toDouble(), "starting in")
                 if (svc() == null) { status("✖ Turn on Accessibility for KeyPresser first"); reason = "no accessibility" }
                 else runSeqs(c)
                 reason = c.stopReason.ifEmpty { if (stopFlag) "stopped" else reason }
@@ -168,8 +255,38 @@ object Engine {
                 val summary = if (reason.isEmpty()) "✔ Done · ${counts}" else "■ ${reason}"
                 log(if (reason.isEmpty() || reason == "done") "done" else "stopped $reason")
                 status(summary)
-                running = false; paused = false; now = -1; cd = null; liveVars = null; rev++
+                lastVars = HashMap(c.vars)
+                val took = (SystemClock.elapsedRealtime() - t0) / 1000.0
+                running = false; paused = false; skipStep = false; nextLoopFlag = false; gotoStep = -1
+                now = -1; cd = null; liveVars = null; rev++
+                Sched.releaseWakeLock()
+                main.post { Api.activity?.refreshKeepScreenOn() }
                 onDone?.let { f -> main.post { f(summary) } }
+                if (report != null && onRunReport != null) {
+                    val changed = JSONArray()
+                    val allKeys = (c.startVars.keys + c.vars.keys).distinct().sorted()
+                    for (k in allKeys) {
+                        val oldV = c.startVars[k] ?: ""
+                        val newV = if (c.vars.containsKey(k)) K.fmt(c.vars[k]) else ""
+                        if (oldV != newV) {
+                            changed.put(JSONObject().put("name", k).put("old", oldV).put("new", newV))
+                        }
+                    }
+                    val picBytes = try { Remote.picture(960, 55)?.first } catch (_: Throwable) { null }
+                    val picB64 = if (picBytes != null) Base64.encodeToString(picBytes, Base64.NO_WRAP) else ""
+                    val rep = JSONObject()
+                        .put("id", report.id)
+                        .put("title", report.title)
+                        .put("type", report.type)
+                        .put("did", JSONArray(c.did))
+                        .put("reads", JSONArray(c.reads))
+                        .put("changed", changed)
+                        .put("end", summary)
+                        .put("ok", reason.isEmpty())
+                        .put("took", Math.round(took * 100.0) / 100.0)
+                        .put("pic", picB64)
+                    try { onRunReport?.invoke(rep) } catch (_: Throwable) {}
+                }
             }
         }
 
@@ -243,10 +360,17 @@ object Engine {
                 } else maxOf(1, st.optInt("times", 1))
                 var sig: Any? = null
                 var spent = 0.0
+                var stepOk = true
                 gate()
+                if (nextLoopFlag) { nextLoopFlag = false; skipStep = false; return "nextloop" }
+                if (gotoStep >= 0 && prefix.isEmpty()) {
+                    val dest = gotoStep.coerceIn(0, steps.length() - 1)
+                    gotoStep = -1; skipStep = false; i = dest; continue
+                }
+                if (skipStep) { skipStep = false; i = nxt; continue }
                 when (t) {
                     "click", "key", "swipe" -> for (k in 0 until times) {
-                        if (stopFlag) break
+                        if (stopFlag || skipStep) break
                         gate()
                         when (t) {
                             "click" -> {
@@ -308,12 +432,26 @@ object Engine {
                         } else out = st.optString("text")
                         if (out != null) {
                             out = K.fillText(out, rtext, c.vars)
+                            val missing = K.placeholders(out).firstOrNull { it in c.knownVars || it in c.aiErrs }
+                            if (missing != null) {
+                                val reason = c.aiErrs[missing] ?: "no value yet"
+                                val msg = "step $sid: {$missing} has no text yet, so nothing was pasted - the 🤖 AI step before made no reply ($reason)"
+                                stepOk = false
+                                addRead(c, msg, false, "paste", "{$missing}", "stop")
+                                onStepPic?.invoke(c.label, false, Proj.name)
+                                return halt(c, msg)
+                            }
                             if (st.optBoolean("click_first")) { svc()?.tap(st.optInt("cx").toFloat(), st.optInt("cy").toFloat()); Thread.sleep(300) }
                             val ok = if (st.optString("how", "paste") == "type") svc()?.typeText(out, true, st.optBoolean("enter")) ?: false
                                 else svc()?.paste(out, st.optBoolean("enter")) ?: false
+                            stepOk = ok
                             log("seq ${c.loop} $sid paste ${if (ok) "ok" else "fail"} ${out.length}")
                             if (!ok) status("$label · ✖ no text box to paste into")
-                        } else if (why.endsWith("stop")) return halt(c, why)
+                        } else if (why.endsWith("stop")) {
+                            stepOk = false
+                            onStepPic?.invoke(c.label, false, Proj.name)
+                            return halt(c, why)
+                        }
                         bump(c, "paste")
                     }
                     "read" -> {
@@ -322,27 +460,65 @@ object Engine {
                         var text: String; var ok: Boolean
                         while (true) {
                             gate(); text = areaText(st); ok = K.textMatches(st, text)
-                            if (ok || SystemClock.uptimeMillis() >= end || stopFlag) break
+                            if (ok || SystemClock.uptimeMillis() >= end || stopFlag || skipStep) break
                             waitSec(0.7, "reading")
                         }
                         val sv = st.optString("save_as")
                         if (sv.isNotEmpty()) K.numberFrom(st, text)?.let { c.vars[sv] = it; liveVars = HashMap(c.vars) }
+                        stepOk = ok
                         log("seq ${c.loop} $sid read ${if (ok) "match" else "nomatch"}")
-                        read = JSONObject().put("text", text.take(240)).put("ok", ok).put("action", K.actionText(st, ok))
+                        val rule = "${st.optString("mmode", "contains")} ${st.optString("pattern")}".trim()
+                        addRead(c, text, ok, "read", rule, K.actionText(st, ok))
                         bump(c, "read")
-                        val r = branch(st, ok, c, steps, nxt, "Read"); if (r.first != null) return r.first; sig = r.second; nxt = r.third
+                        if (!skipStep) { val r = branch(st, ok, c, steps, nxt, "Read"); if (r.first != null) { onStepPic?.invoke(c.label, ok, Proj.name); return r.first }; sig = r.second; nxt = r.third }
                     }
                     "find" -> {
                         val limit = st.optDouble("timeout", 0.0)
                         val end = SystemClock.uptimeMillis() + (limit * 1000).toLong()
-                        var ms: List<KPService.Hit>
-                        var target: KPService.Hit?
-                        while (true) {
-                            gate()
-                            ms = hits(st, st.optString("fmode", "contains"), st.optString("keyword"))
-                            target = choose(ms, st, pid)
-                            if (target != null || SystemClock.uptimeMillis() >= end || stopFlag) break
-                            waitSec(0.7, "looking for “${st.optString("keyword")}”")
+                        val isPic = st.optString("look") == "picture"
+                        var ms: List<KPService.Hit> = emptyList()
+                        var target: KPService.Hit? = null
+                        var picErr = ""
+                        if (isPic) {
+                            if (Build.VERSION.SDK_INT < 30) {
+                                picErr = "picture find needs Android 11 or newer"
+                                status("$label · ✖ $picErr")
+                            } else {
+                                val tpl = try {
+                                    val bytes = Base64.decode(st.optString("img"), Base64.DEFAULT)
+                                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                } catch (_: Throwable) { null }
+                                if (tpl == null) {
+                                    picErr = "invalid picture in Find step"
+                                    status("$label · ✖ $picErr")
+                                } else {
+                                    val conf = K.fnum(st.opt("conf"), 85.0).toInt().coerceIn(50, 100)
+                                    val multi = st.optBoolean("scales", false)
+                                    val box = area(st)
+                                    try {
+                                        while (true) {
+                                            gate()
+                                            val shotBm = takeBitmap(svc())
+                                            if (shotBm != null) {
+                                                ms = try { PicMatch.find(shotBm, tpl, conf, multi, box) } finally { shotBm.recycle() }
+                                            } else {
+                                                ms = emptyList()
+                                            }
+                                            target = choose(ms, st, pid)
+                                            if (target != null || SystemClock.uptimeMillis() >= end || stopFlag || skipStep) break
+                                            waitSec(0.7, "looking for picture")
+                                        }
+                                    } finally { tpl.recycle() }
+                                }
+                            }
+                        } else {
+                            while (true) {
+                                gate()
+                                ms = hits(st, st.optString("fmode", "contains"), st.optString("keyword"))
+                                target = choose(ms, st, pid)
+                                if (target != null || SystemClock.uptimeMillis() >= end || stopFlag || skipStep) break
+                                waitSec(0.7, "looking for “${st.optString("keyword")}”")
+                            }
                         }
                         var ok: Boolean? = target != null
                         val ch = K.fnum(st.opt("chance"), 100.0)
@@ -351,18 +527,27 @@ object Engine {
                             status("$label · ✔ found · 🎲 not tapped this time (${K.fmt(ch)}% chance) → next step")
                             ok = null
                         }
+                        val btn = st.optString("button", "Left")
                         if (ok == true) {
                             val r = target!!.rect
                             val x = r.centerX() + st.optInt("dx"); val y = r.centerY() + st.optInt("dy")
-                            val kind = when (st.optString("button", "Left")) { "Right" -> "Long press"; "Double" -> "Double tap"; else -> "Tap" }
-                            svc()?.tap(x.toFloat(), y.toFloat(), kind)
+                            if (btn != "None") {
+                                val kind = when (btn) { "Right" -> "Long press"; "Double" -> "Double tap"; else -> "Tap" }
+                                svc()?.tap(x.toFloat(), y.toFloat(), kind)
+                            }
                             picked.getOrPut(pid) { mutableListOf() }.add(x to y)
-                            log("seq ${c.loop} $sid find found $x $y ${target.text}")
+                            log("seq ${c.loop} $sid find found $x $y ${target.text}" + (if (btn == "None") " (no tap)" else ""))
                         } else if (ok == false) log("seq ${c.loop} $sid find none")
-                        read = JSONObject().put("text", "${ms.size} found" + (target?.let { " · “${it.text.take(60)}”" } ?: ""))
-                            .put("ok", ok != false).put("action", if (ok == null) "next step" else K.actionText(st, ok))
+                        stepOk = ok != false
+                        val resTxt = if (picErr.isNotEmpty()) "✖ $picErr"
+                        else "${ms.size} found" + (target?.let { " · “${it.text.take(60)}”" } ?: "")
+                        val actTxt = if (ok == null) "next step" else K.actionText(st, ok)
+                        val rule = if (isPic) "picture ${K.fnum(st.opt("conf"), 85.0).toInt()}%"
+                        else "${st.optString("fmode", "contains")} ${st.optString("keyword")}" +
+                            (if (st.optString("not_kw").isNotBlank()) " -${st.optString("not_kw")}" else "")
+                        addRead(c, resTxt, ok != false, if (isPic) "find_pic" else "find", rule, actTxt)
                         bump(c, "find")
-                        if (ok != null) { val r = branch(st, ok, c, steps, nxt, "Find"); if (r.first != null) return r.first; sig = r.second; nxt = r.third }
+                        if (ok != null && !skipStep) { val r = branch(st, ok, c, steps, nxt, "Find"); if (r.first != null) { onStepPic?.invoke(c.label, ok, Proj.name); return r.first }; sig = r.second; nxt = r.third }
                     }
                     "count" -> {
                         val name = st.optString("save_as", "count")
@@ -401,8 +586,9 @@ object Engine {
                         }
                         val op = st.optString("op", "any")
                         val ok = value != null && (op == "any" || K.ifCheck(value, op, st.opt("num")))
-                        read = JSONObject().put("text", "$name = ${K.fmt(value)}").put("ok", ok).put("action", K.actionText(st, ok))
-                        val r = branch(st, ok, c, steps, nxt, "Count"); if (r.first != null) return r.first; sig = r.second; nxt = r.third
+                        stepOk = ok
+                        addRead(c, "$name = ${K.fmt(value)}", ok, "count", st.optString("keyword"), K.actionText(st, ok))
+                        if (!skipStep) { val r = branch(st, ok, c, steps, nxt, "Count"); if (r.first != null) { onStepPic?.invoke(c.label, ok, Proj.name); return r.first }; sig = r.second; nxt = r.third }
                     }
                     "group" -> {
                         var accs: List<JSONObject?> = st.optJSONArray("accounts")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
@@ -489,18 +675,52 @@ object Engine {
                         }
                         val ok = out.isNotEmpty()
                         val nm2 = st.optString("save_as", "reply")
-                        if (ok) { c.vars[nm2] = out; c.raw[nm2] = out; log("seq ${c.loop} $sid ai ok $nm2 ${out.split(Regex("\\s+")).size} words ($how)") }
-                        else log("seq ${c.loop} $sid ai fail $err")
+                        if (ok) {
+                            c.vars[nm2] = out; c.raw[nm2] = out; c.aiErrs.remove(nm2)
+                            log("seq ${c.loop} $sid ai ok $nm2 ${out.split(Regex("\\s+")).size} words ($how)")
+                        } else {
+                            c.vars.remove(nm2); c.raw.remove(nm2)
+                            c.aiErrs[nm2] = err.ifEmpty { "no reply" }
+                            log("seq ${c.loop} $sid ai fail $err")
+                        }
                         liveVars = HashMap(c.vars)
-                        read = JSONObject().put("text", if (ok) "${if (how == "Gemini") "🤖" else "💬"} ${out.take(120)}" else "✖ $err")
-                            .put("ok", ok).put("action", K.actionText(st, ok))
-                        val r = branch(st, ok, c, steps, nxt, "AI"); if (r.first != null) return r.first; sig = r.second; nxt = r.third
+                        lastAi = JSONObject()
+                            .put("text", out.take(8000))
+                            .put("ok", ok)
+                            .put("var", nm2)
+                            .put("how", how)
+                            .put("err", err)
+                            .put("mail", (text ?: "").take(3000))
+                            .put("time", System.currentTimeMillis() / 1000.0)
+                        stepOk = ok
+                        addRead(
+                            c,
+                            if (ok) "${if (how == "Gemini") "🤖" else "💬"} ${out.take(120)}" else "✖ $err",
+                            ok,
+                            "ai",
+                            how,
+                            K.actionText(st, ok)
+                        )
+                        val r = branch(st, ok, c, steps, nxt, "AI"); if (r.first != null) { onStepPic?.invoke(c.label, ok, Proj.name); return r.first }; sig = r.second; nxt = r.third
                     }
                 }
                 updateCounts(c)
                 if (stopFlag) return "stop"
+                onStepPic?.invoke(c.label, stepOk, Proj.name)
+                if (nextLoopFlag) { nextLoopFlag = false; skipStep = false; return "nextloop" }
+                if (gotoStep >= 0 && prefix.isEmpty()) {
+                    val dest = gotoStep.coerceIn(0, steps.length() - 1)
+                    gotoStep = -1; skipStep = false; i = dest; continue
+                }
+                if (skipStep) { skipStep = false; i = nxt; continue }
                 val wait = rnd(st.optDouble("amin", 0.0), st.optDouble("amax", 0.0)) - spent
                 if (wait > 0 && sig == null) waitSec(wait, "wait before next step")
+                if (nextLoopFlag) { nextLoopFlag = false; skipStep = false; return "nextloop" }
+                if (gotoStep >= 0 && prefix.isEmpty()) {
+                    val dest = gotoStep.coerceIn(0, steps.length() - 1)
+                    gotoStep = -1; skipStep = false; i = dest; continue
+                }
+                if (skipStep) { skipStep = false }
                 if (sig != null) return sig
                 i = nxt
             }
@@ -581,10 +801,22 @@ object Engine {
             return s.visibleTexts().filter { inArea(it.rect, a) }.joinToString("\n") { it.text }
         }
 
+        fun takeBitmap(s: KPService?): Bitmap? {
+            if (s == null || Build.VERSION.SDK_INT < 30) return null
+            val l = CountDownLatch(1)
+            var bm: Bitmap? = null
+            s.shot { bm = it; l.countDown() }
+            l.await(5, TimeUnit.SECONDS)
+            return bm
+        }
+
         fun hits(st: JSONObject, mode: String, kw: String): List<KPService.Hit> {
             val s = svc() ?: return emptyList()
             val a = area(st)
-            val found = s.visibleTexts().filter { inArea(it.rect, a) && K.kwMatch(mode, kw, it.text) }
+            val notKw = st.optString("not_kw")
+            val found = s.visibleTexts().filter {
+                inArea(it.rect, a) && K.kwMatch(mode, kw, it.text) && !K.isExcluded(it.text, notKw)
+            }
             return tighten(s, found, mode, kw)
         }
 

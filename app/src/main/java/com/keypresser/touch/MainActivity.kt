@@ -11,6 +11,7 @@ import android.provider.Settings
 import android.util.Base64
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -52,6 +53,9 @@ class MainActivity : ComponentActivity() {
         Api.activity = this
         Api.version = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "2.0" } catch (e: Exception) { "2.0" }
         Engine.onDone = { _ -> Remote.poke() }
+        Engine.onStepPic = { lbl, ok, proj -> Remote.maybeSendStepPic(lbl, ok, proj) }
+        Engine.onRunReport = { rep -> Remote.sendRunReport(rep) }
+        try { Sched.init(applicationContext) } catch (_: Throwable) {}
         try { Remote.ensure(applicationContext) } catch (_: Throwable) {}
 
         try { WebView.setWebContentsDebuggingEnabled(true) } catch (_: Throwable) {}
@@ -136,18 +140,31 @@ window.fetch=function(u,o){u=String(u);if(u.startsWith('/api/')){const m=(o&&o.m
     override fun onResume() {
         super.onResume()
         Api.activity = this
+        refreshKeepScreenOn()
+    }
+
+    fun refreshKeepScreenOn() {
+        try {
+            if (Engine.running || (Sched.active && Sched.awake)) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        } catch (_: Throwable) {}
     }
 
     // ---------------------------------------------------------------- run
-    fun startRun(seq: JSONObject? = null, test: Boolean = false, delay: Int? = null) {
+    fun startRun(seq: JSONObject? = null, test: Boolean = false, delay: Int? = null, report: Engine.RunReportSpec? = null) {
+        if (!test) Sched.cancel(applicationContext, quiet = true)
         if (KPService.inst == null) {
             Engine.status = "✖ Turn on Accessibility for KeyPresser (⋯ → Accessibility)"
             Engine.rev++
             openAccessibility()
             return
         }
+        Overlay.hideSchedPanel()
         Overlay.showPanel(this)
-        Engine.start(this, seq, test, delay ?: if (test) 1 else null)
+        Engine.start(this, seq, test, delay ?: if (test) 1 else null, report)
         main.postDelayed({ moveTaskToBack(true) }, 250)       // show the app it works on
     }
 

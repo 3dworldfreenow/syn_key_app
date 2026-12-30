@@ -31,7 +31,14 @@ class KPService : AccessibilityService() {
         super.onServiceConnected()
         inst = this
         // the service starts with the phone - so does the server connection
-        try { Store.init(this); Remote.ensure(applicationContext) } catch (_: Exception) {}
+        try {
+            Store.init(this)
+            Engine.onDone = { _ -> Remote.poke() }
+            Engine.onStepPic = { lbl, ok, proj -> Remote.maybeSendStepPic(lbl, ok, proj) }
+            Engine.onRunReport = { rep -> Remote.sendRunReport(rep) }
+            Sched.init(applicationContext)
+            Remote.ensure(applicationContext)
+        } catch (_: Exception) {}
     }
 
     /** Full screen size in pixels (as in screen pictures). */
