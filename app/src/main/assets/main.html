@@ -1,0 +1,856 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KeyPresser</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%234f46e5'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='white' font-family='Segoe UI'%3E%E2%8C%A8%3C/text%3E%3C/svg%3E">
+<style>
+:root{--bg:#f4f6fd;--card:#fff;--ink:#1e293b;--mute:#64748b;--line:#e6eaf7;
+--pri:#4f46e5;--pri2:#6366f1;--vio:#7c3aed;--ok:#059669;--bad:#e11d48;--warn:#f59e0b;
+--soft:#eef2ff;--soft2:#e0e7ff;--sh:0 1px 2px #0f172a0d,0 4px 16px #0f172a0f;--r:16px}
+@media (prefers-color-scheme:dark){:root{--bg:#0b1020;--card:#151b2e;--ink:#e2e8f0;
+--mute:#94a3b8;--line:#232b45;--soft:#1e2640;--soft2:#27315a;--sh:0 1px 2px #0006,0 6px 20px #0005}}
+body.dark{--bg:#0b1020;--card:#151b2e;--ink:#e2e8f0;--mute:#94a3b8;--line:#232b45;
+--soft:#1e2640;--soft2:#27315a;--sh:0 1px 2px #0006,0 6px 20px #0005}
+body.light{--bg:#f4f6fd;--card:#fff;--ink:#1e293b;--mute:#64748b;--line:#e6eaf7;
+--soft:#eef2ff;--soft2:#e0e7ff;--sh:0 1px 2px #0f172a0d,0 4px 16px #0f172a0f}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;font:15px/1.4 "Segoe UI Variable","Segoe UI",system-ui,sans-serif;
+background:var(--bg);color:var(--ink);overflow:hidden;user-select:none}
+button{font:inherit;border:0;border-radius:12px;padding:9px 14px;cursor:pointer;
+background:var(--soft);color:var(--pri);font-weight:600;transition:transform .12s,
+background .2s,box-shadow .2s,opacity .2s}
+button:hover{background:var(--soft2)}button:active{transform:scale(.96)}
+button:disabled{opacity:.45;cursor:default;transform:none}
+.app{display:grid;grid-template-rows:auto 1fr auto;height:calc(100vh / var(--z,1))}
+header{background:linear-gradient(100deg,#312e81,#4338ca 55%,#6d28d9);color:#fff;
+padding:10px 16px;display:flex;align-items:center;gap:10px;position:relative}
+header:after{content:"";position:absolute;left:0;right:0;bottom:-4px;height:4px;
+background:linear-gradient(90deg,#4f46e5,#7c3aed,#db2777,#f97316)}
+header .logo{font-weight:800;font-size:18px;letter-spacing:.2px;margin-right:4px}
+.hbtn{background:#ffffff1f;color:#fff;padding:8px 12px}
+html.android #modeseg,html.android #updbtn{display:none!important}
+.andonly{display:none!important}html.android .andonly{display:inline-flex!important}
+.schedchip{display:flex;align-items:center;gap:10px;background:#1e1b4b;color:#fff;border-radius:14px;padding:8px 12px;font-size:15px}
+.schedchip span{color:#a5b4fc;font-size:12px}.schedchip .mini{background:#b91c1c;color:#fff}
+#accbar{display:none;background:#fff7ed;color:#9a3412;border:1px solid #fed7aa;border-radius:12px;padding:10px 12px;margin:8px 10px 0;font-size:14px}
+header{position:sticky;top:0;z-index:20}
+.hbtn.hstart{font-weight:800;min-width:96px;box-shadow:0 2px 10px #0003}
+.hbtn.hstart.go{background:linear-gradient(135deg,#22c55e,#16a34a)}
+.hbtn.hstart.stop{background:linear-gradient(135deg,#f43f5e,#e11d48)}
+.hbtn.hpause{background:#f59e0b}
+.hbtn.upd{background:linear-gradient(135deg,#22c55e,#16a34a);font-weight:700;animation:pulse 2s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 6px #22c55e33}}
+.hbtn:hover{background:#ffffff33}.grow{flex:1}
+.pill{display:inline-flex;align-items:center;gap:6px;background:#ffffff1f;border-radius:999px;
+padding:6px 12px;font-weight:600}
+select.hsel{appearance:none;background:#ffffff1f url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='white' stroke-width='2' fill='none'/%3E%3C/svg%3E") no-repeat right 12px center;
+color:#fff;border:0;border-radius:12px;padding:8px 34px 8px 12px;font:600 15px "Segoe UI";cursor:pointer}
+select.hsel option{color:#1e293b}
+.cloud.on{background:#059669}.cloud.live{background:#e11d48;animation:pulse 1.4s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 6px #e11d4840}}
+main{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;padding:18px 16px 12px;
+min-height:0}
+@media(max-width:900px){main{grid-template-columns:1fr}aside{display:none}}
+.card{background:var(--card);border-radius:var(--r);box-shadow:var(--sh)}
+.seqbar{display:flex;gap:8px;align-items:center;padding:10px;overflow-x:auto;scrollbar-width:none}
+.seqtab{white-space:nowrap;background:transparent;color:var(--mute);border:2px solid transparent}
+.seqtab.cur{background:var(--pri);color:#fff;box-shadow:0 4px 14px #4f46e555}
+.seqtab .n{opacity:.7;font-weight:500;margin-left:4px}
+.list{display:flex;flex-direction:column;min-height:0}
+.steps{flex:1;overflow-y:auto;padding:6px 10px 10px;scroll-behavior:smooth;
+overscroll-behavior:contain}
+.steps::-webkit-scrollbar{width:10px}.steps::-webkit-scrollbar-thumb{background:var(--soft2);
+border-radius:10px;border:3px solid var(--card)}
+.step{display:grid;grid-template-columns:30px 34px minmax(0,1fr) auto;gap:10px;
+align-items:center;padding:10px 12px;margin:6px 0;border-radius:14px;background:var(--card);
+border:2px solid var(--line);transition:border-color .2s,background .2s,transform .2s,
+box-shadow .2s;animation:in .25s ease both;position:relative}
+@keyframes in{from{opacity:0;transform:translateY(6px)}}
+.step:hover{border-color:var(--soft2)}
+.step.sel{border-color:var(--pri);background:var(--soft)}
+.step.now{border-color:var(--ok);box-shadow:0 0 0 4px #05966922}
+.step.now:before{content:"";position:absolute;left:-2px;top:10px;bottom:10px;width:5px;
+border-radius:4px;background:var(--ok)}
+.step.drag{opacity:.95;box-shadow:0 14px 40px #0f172a40;transform:scale(1.02);z-index:5;
+pointer-events:none;position:relative}
+.step.gap{border-style:dashed;background:transparent}
+.handle{cursor:grab;color:var(--mute);font-size:20px;text-align:center;touch-action:none;
+padding:6px 0}
+.num{width:30px;height:30px;border-radius:10px;background:var(--soft);color:var(--pri);
+display:grid;place-items:center;font-weight:700;font-size:13px}
+.desc{min-width:0}.desc b{display:block;font-size:14px}
+.desc .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
+.desc .m{color:var(--mute);font-size:12.5px;margin-top:2px}
+.tag{display:inline-block;padding:1px 8px;border-radius:999px;background:var(--soft);
+color:var(--pri);font-size:11.5px;font-weight:600;margin-left:6px}
+.tag.once{background:#fef3c7;color:#92400e}
+.acts{display:flex;gap:4px;opacity:0;transition:opacity .2s}
+.step:hover .acts,.step.sel .acts{opacity:1}
+.acts button{padding:7px 9px;border-radius:10px;font-size:14px}
+.toolbar{display:flex;gap:8px;padding:10px;border-top:1px solid var(--line);flex-wrap:wrap}
+.btn-add{background:var(--ok);color:#fff}.btn-add:hover{background:#047857}
+.btn-rec{background:#fee2e2;color:var(--bad)}
+body.dark .btn-rec{background:#3b0d1a}@media (prefers-color-scheme:dark){body:not(.light) .btn-rec{background:#3b0d1a}}
+.empty{padding:40px;text-align:center;color:var(--mute)}
+aside{display:flex;flex-direction:column;gap:14px;min-height:0;overflow-y:auto;padding-bottom:4px}
+.sect{padding:14px}.sect h4{margin:0 0 10px;font-size:13px;text-transform:uppercase;
+letter-spacing:.6px;color:var(--mute)}
+.row{display:flex;align-items:center;gap:8px;margin:8px 0}
+.stepper{display:inline-flex;align-items:center;background:var(--soft);border-radius:12px}
+.stepper button{background:transparent;padding:7px 12px}
+.stepper input{width:58px;border:0;background:transparent;text-align:center;font:700 15px
+"Segoe UI";color:var(--ink)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chip{padding:7px 11px;border-radius:999px;
+background:var(--soft);color:var(--ink);font-weight:600;font-size:13.5px}
+.chip.on{background:var(--pri);color:#fff}
+select.sel{background:var(--soft);color:var(--ink);border:0;border-radius:12px;padding:8px;
+font:600 14px "Segoe UI";width:100%}
+.livebox .st{font-weight:700;font-size:15px}.livebox .sub{color:var(--mute);font-size:13px}
+.prog{height:8px;background:var(--soft);border-radius:8px;overflow:hidden;margin-top:8px}
+.prog i{display:block;height:100%;width:0;background:linear-gradient(90deg,#4f46e5,#7c3aed);
+border-radius:8px;transition:width .3s linear}
+.read{margin-top:8px;padding:8px 10px;border-radius:10px;background:var(--soft);font-size:13px;
+word-break:break-word}.read.ok{border-left:4px solid var(--ok)}.read.no{border-left:4px solid var(--bad)}
+.vars{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-size:13.5px}
+.vars b{color:var(--pri)}.vars span{word-break:break-word}
+footer{display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--card);
+box-shadow:0 -4px 20px #0f172a10}
+.big{padding:14px 26px;font-size:17px;border-radius:14px;color:#fff;min-width:170px}
+.go{background:var(--ok);box-shadow:0 6px 18px #05966944}.go:hover{background:#047857}
+.stop{background:var(--bad);box-shadow:0 6px 18px #e11d4844}.stop:hover{background:#be123c}
+.pause{background:var(--warn);color:#fff}
+.status{flex:1;min-width:0}.status .a{font-weight:700;white-space:nowrap;overflow:hidden;
+text-overflow:ellipsis}.status .b{color:var(--mute);font-size:13px}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block;margin-right:6px;
+background:#94a3b8}.dot.run{background:var(--ok);animation:pulse2 1.2s infinite}
+.dot.pau{background:var(--warn)}
+@keyframes pulse2{50%{box-shadow:0 0 0 5px #05966933}}
+.toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%) translateY(20px);
+background:#0f172a;color:#fff;padding:10px 16px;border-radius:12px;opacity:0;
+transition:all .3s;pointer-events:none;z-index:99}
+.toast.show{opacity:1;transform:translateX(-50%)}
+.menu{position:fixed;background:var(--card);border-radius:14px;box-shadow:0 12px 40px #0f172a30;
+padding:6px;z-index:50;min-width:200px;animation:in .15s ease}
+.menu button{display:block;width:100%;text-align:left;background:transparent;color:var(--ink);
+font-weight:500}.menu button:hover{background:var(--soft)}
+.ghost{background:transparent;color:var(--mute)}
+
+/* ---------- step editor ---------- */
+.ovl{position:fixed;inset:0;background:#0f172a66;backdrop-filter:blur(3px);z-index:40;
+display:flex;justify-content:flex-end;animation:fade .2s ease}
+@keyframes fade{from{opacity:0}}
+.ed{width:min(760px,100vw);height:100%;background:var(--bg);display:flex;flex-direction:column;
+box-shadow:-20px 0 60px #0f172a40;animation:slide .25s cubic-bezier(.2,.8,.2,1)}
+@keyframes slide{from{transform:translateX(40px);opacity:.3}}
+.ed .top{padding:14px 18px;background:var(--card);display:flex;align-items:center;gap:10px;
+border-bottom:1px solid var(--line)}
+.ed .top h3{margin:0;font-size:18px;flex:1}
+.ed .body{flex:1;overflow-y:auto;padding:14px 18px 30px;scroll-behavior:smooth}
+.ed .bot{padding:12px 18px;background:var(--card);display:flex;gap:10px;border-top:1px solid var(--line)}
+.ed .bot .save{background:var(--ok);color:#fff;flex:1;padding:13px;font-size:16px}
+.ed .bot .cancel{background:var(--soft);color:var(--mute);padding:13px 22px}
+.sec{background:var(--card);border-radius:14px;padding:14px;margin-bottom:12px;box-shadow:var(--sh)}
+.sec>.h{font-weight:700;margin-bottom:8px;display:flex;align-items:center;gap:8px}
+.sec .hint{color:var(--mute);font-size:12.5px;margin-top:4px}
+.f{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:7px 0}
+.f>label{min-width:120px;color:var(--mute);font-size:13.5px}
+.in,.ta,.sl{font:500 15px "Segoe UI";color:var(--ink);background:var(--bg);border:2px solid var(--line);
+border-radius:11px;padding:9px 11px;outline:none;transition:border-color .2s;min-width:0}
+.in:focus,.ta:focus,.sl:focus{border-color:var(--pri2)}
+.in.w{flex:1}.in.n{width:92px;text-align:center}.ta{width:100%;min-height:90px;resize:vertical}
+.types{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:6px}
+.types .chip{border-radius:12px;padding:10px 6px;text-align:center}
+.tog{display:flex;align-items:center;gap:10px;cursor:pointer;margin:8px 0}
+.tog i{width:46px;height:26px;border-radius:20px;background:#cbd5e1;position:relative;
+transition:background .2s;flex:none}
+.tog i:after{content:"";position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;
+background:#fff;transition:left .2s;box-shadow:0 1px 3px #0003}
+.tog.on i{background:var(--ok)}.tog.on i:after{left:23px}
+.mini{padding:7px 11px;font-size:13.5px}
+.subst{display:flex;align-items:center;gap:8px;padding:8px 10px;border:2px solid var(--line);
+border-radius:12px;margin:6px 0;background:var(--bg)}
+.subst .d{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px}
+.br{border-left:4px solid var(--ok);padding-left:12px;margin:10px 0}.br.no{border-left-color:var(--bad)}
+.err{color:var(--bad);font-weight:600;padding:6px 0}
+
+.seg{display:inline-flex;background:#ffffff1f;border-radius:12px;padding:3px;gap:2px}
+.seg button{background:transparent;color:#fff;padding:7px 12px;border-radius:10px}
+.seg button.on{background:#fff;color:#4338ca}
+.cdlg{position:fixed;inset:0;display:grid;place-items:center;z-index:45;background:#0f172a66;
+backdrop-filter:blur(3px);animation:fade .2s}
+.cdlg .box{background:var(--bg);width:min(680px,94vw);max-height:90vh;border-radius:18px;display:flex;
+flex-direction:column;box-shadow:0 30px 80px #0f172a55;animation:pop .22s cubic-bezier(.2,.8,.2,1)}
+@keyframes pop{from{transform:scale(.96);opacity:0}}
+.cdlg .hd{padding:14px 18px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line);
+background:var(--card);border-radius:18px 18px 0 0}.cdlg .hd h3{margin:0;flex:1;font-size:18px}
+.cdlg .bd{padding:14px 18px;overflow-y:auto}.cdlg .ft{padding:12px 18px;display:flex;gap:10px;
+justify-content:flex-end;border-top:1px solid var(--line);background:var(--card);border-radius:0 0 18px 18px}
+.cdlg .ft .ok{background:var(--ok);color:#fff;padding:11px 22px}
+.tbl{width:100%;border-collapse:separate;border-spacing:0 6px}.tbl td{padding:2px 4px}
+.timers{flex:1;overflow-y:auto;padding:12px}
+.titem{display:flex;align-items:center;gap:8px;padding:8px 10px;border:2px solid var(--line);
+border-radius:12px;margin:6px 0;background:var(--bg)}.titem .d{flex:1;min-width:0;overflow:hidden;
+text-overflow:ellipsis;white-space:nowrap}
+.mono{font-family:Consolas,monospace;font-size:13px;white-space:pre;tab-size:2}
+
+/* ---------- Android phone layout ---------- */
+html.android body{overflow-x:hidden;overflow-y:auto}
+html.android .app{display:flex;flex-direction:column;height:auto;min-height:100vh}
+html.android header{flex-wrap:wrap;gap:6px;padding:8px 10px}
+html.android header .logo{display:none}
+html.android header .grow{flex-basis:100%;height:0}
+html.android #proj{flex:1;min-width:0}
+html.android .hbtn{padding:8px 11px}
+html.android .hbtn.hstart{min-width:88px}
+html.android main{display:flex;flex-direction:column;gap:10px;padding:10px 8px;flex:1}
+html.android .list{min-height:auto}
+html.android .steps{overflow:visible;flex:none}
+html.android aside{display:flex;overflow:visible}
+html.android .toolbar{flex-wrap:wrap}
+html.android footer{position:sticky;bottom:0;padding:10px 12px;z-index:10}
+html.android .big{min-width:120px;padding:13px 20px}
+html.android .ed{width:100vw}
+html.android .ed .body{padding:10px 10px 30px}
+html.android .f>label{min-width:0;flex-basis:100%}
+html.android .in.n{width:84px}
+html.android .types{grid-template-columns:repeat(3,1fr)}
+html.android .menu{max-width:calc(100vw - 16px)}
+html.android .desc .t{white-space:normal;overflow:visible;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+html.android .step{grid-template-columns:22px 30px minmax(0,1fr) auto;gap:8px}
+html.android .step:not(.sel) .acts{display:none}
+html.android .step.sel{grid-template-columns:22px 30px minmax(0,1fr)}
+html.android .step.sel .acts{grid-column:1/-1;justify-content:flex-end}
+</style></head>
+<body>
+<div class="app">
+<header>
+  <span class="logo">⌨ KeyPresser</span>
+  <select class="hsel" id="proj" title="Project"></select>
+  <button class="hbtn" onclick="projectsDlg()" title="Projects">📁</button>
+  <span class="seg" id="modeseg"><button id="m_seq" onclick="setMode('sequence')">▶ Sequences</button><button id="m_tim" onclick="setMode('timers')">⏱ Timers</button></span>
+  <button class="hbtn hstart go" id="hstart" onclick="startStop()" title="Start / Stop (F5)">▶ Start</button>
+  <button class="hbtn hpause" id="hpause" onclick="cmd('pause')" style="display:none" title="Pause / Resume">⏸</button>
+  <span class="grow"></span>
+  <button class="hbtn" onclick="laterDlg()" title="Start later (timer)">⏰</button>
+  <button class="hbtn andonly" onclick="airDlg()" title="Airplane mode on for a while, then off">✈</button>
+  <button class="hbtn" onclick="varsDlg()">🏷 Vars</button>
+  <button class="hbtn" onclick="scriptDlg()" title="Steps as text">📝</button>
+  <button class="hbtn cloud" id="cloud" onclick="connectDlg()">☁</button>
+  <button class="hbtn" onclick="theme()" title="Light / dark">◐</button>
+  <button class="hbtn" onclick="zoomMenu(event)" title="Text size">A<small>a</small></button>
+  <button class="hbtn upd" id="updbtn" style="display:none" onclick="updDlg()">🆕 Update</button>
+  <button class="hbtn" onclick="moreMenu(event)">⋯</button>
+</header>
+<div id="accbar">♿ KeyPresser needs <b>Accessibility</b> to tap and read the screen.
+  <button class="mini" style="margin-left:8px" onclick="cmd('accessibility')">Turn it on</button></div>
+<main>
+  <section class="card list" id="timersview" style="display:none"><div class="timers" id="timers"></div></section>
+  <section class="card list" id="seqview">
+    <div class="seqbar" id="seqbar"></div>
+    <div class="steps" id="steps"></div>
+    <div class="toolbar">
+      <button class="btn-add" onclick="addStep()">＋ Add step</button>
+      <button class="btn-rec" onclick="ANDROID?recDlg():cmd('record')">⏺ Record</button>
+      <span class="grow"></span>
+      <button class="ghost" onclick="ANDROID?seqDlg():cmd('seq_list')">Sequences…</button>
+      <button class="ghost" onclick="cmd('new_seq')">＋ New sequence</button>
+    </div>
+  </section>
+  <aside>
+    <div class="card sect livebox"><h4>Now</h4>
+      <div class="st" id="lv_st">Ready</div><div class="sub" id="lv_sub"></div>
+      <div class="prog"><i id="lv_prog"></i></div>
+      <div class="read" id="lv_read" style="display:none"></div></div>
+    <div class="card sect" id="seqsettings"><h4>This sequence</h4>
+      <div class="row">Repeat <span class="stepper"><button onclick="loops(-1)">−</button>
+        <input id="loops" inputmode="numeric" onchange="setLoops(this.value)"><button onclick="loops(1)">＋</button></span>
+        <span class="sub" style="color:var(--mute)">times · 0 = forever</span></div>
+      <div style="margin-top:10px;color:var(--mute);font-size:13px">When finished</div>
+      <div class="chips" id="then" style="margin-top:6px"></div>
+      <div id="then_extra" style="margin-top:8px"></div>
+      <div class="row" style="margin-top:12px">Start after <span class="stepper">
+        <button onclick="delay(-1)">−</button><input id="delay" inputmode="numeric"
+        onchange="setDelay(this.value)"><button onclick="delay(1)">＋</button></span> sec</div>
+    </div>
+    <div class="card sect"><h4>Variables</h4><div class="vars" id="vars"></div></div>
+  </aside>
+</main>
+<footer>
+  <button class="big go" id="startbtn" onclick="startStop()">▶ Start</button>
+  <button class="big pause" id="pausebtn" onclick="cmd('pause')" style="display:none;min-width:130px">⏸ Pause</button>
+  <div id="schedchip" class="schedchip" style="display:none"><b id="schedtxt">⏰</b><span id="schedsub"></span>
+   <button class="mini" onclick="cmd('cancel_later')">✖ Cancel</button></div>
+  <div class="status"><div class="a"><span class="dot" id="dot"></span><span id="st_a">Ready</span></div>
+    <div class="b" id="st_b"></div></div>
+</footer>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+const ANDROID=!!window.KPAndroid;
+if(ANDROID)document.documentElement.classList.add('android');
+const TOKEN=document.cookie.replace(/(?:(?:^|.*;\s*)kp\s*=\s*([^;]*).*$)|^.*$/,"$1");
+let S=null, sel=0, sig='', dragging=null;
+function $(i){return document.getElementById(i)}
+function esc(t){return String(t??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+async function cmd(c,a){
+  try{const r=await fetch('/api/cmd',{method:'POST',headers:{'Content-Type':'application/json','X-KP':TOKEN},
+    body:JSON.stringify(Object.assign({cmd:c},a||{}))}); const d=await r.json();
+    if(d.msg)toast(d.msg); setTimeout(poll,60); return d}catch(e){toast('KeyPresser is not answering')}
+}
+function toast(t){const e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(e._t);
+  e._t=setTimeout(()=>e.classList.remove('show'),1800)}
+function selIdx(){return S&&S.steps.length?Math.min(sel,S.steps.length-1):-1}
+function theme(){const b=document.body; const d=b.classList.contains('dark')||(!b.classList.contains('light')&&matchMedia('(prefers-color-scheme:dark)').matches);
+  b.classList.toggle('dark',!d);b.classList.toggle('light',d);localStorage.kpTheme=d?'light':'dark'}
+try{if(localStorage.kpTheme)document.body.classList.add(localStorage.kpTheme)}catch(e){}
+function menu(ev,items){closeMenu();const m=document.createElement('div');m.className='menu';m.id='menu';
+  for(const [t,c,a] of items){const b=document.createElement('button');b.textContent=t;
+    b.onclick=()=>{closeMenu();cmd(c,a)};m.appendChild(b)}
+  document.body.appendChild(m);const r=ev.target.getBoundingClientRect();
+  m.style.top=Math.min(r.bottom+6,innerHeight-m.offsetHeight-8)+'px';
+  m.style.left=Math.max(8,Math.min(r.left,innerWidth-m.offsetWidth-8))+'px';
+  setTimeout(()=>document.addEventListener('click',closeMenu,{once:true}),0)}
+function closeMenu(){const m=$('menu');if(m)m.remove()}
+function startStop(){cmd(S&&S.running?'stop':'start')}
+function moreMenu(ev){if(ANDROID)return menu(ev,[['♿ Accessibility settings','accessibility']]);menu(ev,[['🗔 Classic window','classic'],['⌨ Touch keyboard','keyboard'],['⬆ Check for updates','check_update'],
+  [(S.autostart?'✔':'   ')+' 🚀 Start with Windows (hidden)','autostart',{on:!S.autostart}],
+  [(S.bg_close?'✔':'   ')+' 🌙 Keep running when I close the window','bg_close',{on:!S.bg_close}],
+  ['⏻ Quit KeyPresser','quit']])}
+const ZOOMS=[[0.75,'Very small'],[0.85,'Small'],[0.9,'Small+ (default)'],[1,'Normal'],[1.1,'Big'],[1.25,'Very big']];
+function zoomMenu(ev){closeMenu();const m=document.createElement('div');m.className='menu';m.id='menu';
+  for(const [z,t] of ZOOMS){const b=document.createElement('button');
+    b.textContent=(Math.abs((S.zoom||0.9)-z)<0.01?'✔ ':'   ')+t+' · '+Math.round(z*100)+'%';
+    b.onclick=()=>{closeMenu();applyZoom(z);cmd('web_zoom',{value:z})};m.appendChild(b)}
+  document.body.appendChild(m);const r=ev.target.getBoundingClientRect();
+  m.style.top=(r.bottom+6)+'px';m.style.left=Math.max(8,Math.min(r.left,innerWidth/(S.zoom||1)-m.offsetWidth-8))+'px';
+  setTimeout(()=>document.addEventListener('click',closeMenu,{once:true}),0)}
+let curZoom=null;
+function applyZoom(z){z=+z||0.9;if(z===curZoom)return;curZoom=z;const r=document.documentElement;r.style.zoom=z;r.style.setProperty('--z',z)}
+document.addEventListener('keydown',e=>{if(e.key=='F5'){e.preventDefault();startStop()}
+  if(e.ctrlKey&&(e.key=='='||e.key=='+'||e.key=='-')){e.preventDefault();
+    const i=ZOOMS.findIndex(x=>Math.abs(x[0]-(curZoom||0.9))<0.01);
+    const j=Math.max(0,Math.min(ZOOMS.length-1,(i<0?2:i)+(e.key=='-'?-1:1)));
+    applyZoom(ZOOMS[j][0]);cmd('web_zoom',{value:ZOOMS[j][0]})}});
+function loops(d){const v=Math.max(0,(+$('loops').value||0)+d);$('loops').value=v;setLoops(v)}
+function setLoops(v){cmd('set_loops',{value:String(Math.max(0,+v||0))})}
+function delay(d){const v=Math.max(0,(+$('delay').value||0)+d);$('delay').value=v;setDelay(v)}
+function setDelay(v){cmd('set_delay',{value:String(Math.max(0,+v||0))})}
+
+function updDlg(){const u=S.update||{};
+  dlg('🆕 New KeyPresser',`<p>You have <b>${esc(S.version||'')}</b>. Build <b>${esc(String(u.build||''))}</b> is ready.</p>
+  ${u.notes?`<p style="color:var(--mute)">${esc(u.notes)}</p>`:''}
+  <p style="color:var(--mute);font-size:13px">It downloads, closes KeyPresser, puts the new files in place and opens it again (about 20 seconds). Your projects and settings stay.</p>`,
+  `<button class="ghost" onclick="closeDlg()">Later</button><button class="ok" onclick="closeDlg();cmd('update_now')">⬆ Update now</button>`)}
+function seqDlg(){const L=(S.seqs||[]).map((q,i)=>`<div class="row" style="gap:6px;margin:6px 0"><input class="in w" id="sqn${i}" value="${esc(q.name)}">
+  <button class="mini" onclick="cmd('seq_rename',{i:${i},name:$('sqn${i}').value})">✔</button><button class="mini" onclick="if(confirm('Delete this sequence and its steps?'))cmd('seq_delete',{i:${i}}).then(()=>{closeDlg();seqDlg()})">🗑</button></div>`).join('');
+ dlg('📂 Sequences',L,`<button class="ok" onclick="closeDlg()">Done</button>`)}
+function recDlg(){if(S.running)return toast('Stop KeyPresser first');
+ dlg('⏺ Record on the phone',`<div class="hint" style="color:var(--mute)">Use the phone as normal - every tap, long press and swipe becomes a step. A small bar lets you add ✈ Airplane, ⏱ Wait, ◀ Back, 🏠 Home, 📱 Open app and ⌨ text. Press ⏹ when done; the steps are added to this sequence so you can fix them.</div>
+  <div class="tog on" id="rc_words" onclick="this.classList.toggle('on')"><i></i>🎯 Tap on a word → make a “Find &amp; tap” step (keeps working if the screen moves)</div>
+  <div class="tog on" id="rc_waits" onclick="this.classList.toggle('on')"><i></i>⏱ Keep my pauses (the time between taps)</div>`,
+  `<button class="ok" onclick="recGo()">⏺ Start recording</button>`)}
+function recGo(){const o={words:$('rc_words').classList.contains('on'),waits:$('rc_waits').classList.contains('on'),after:typeof sel=='number'?sel:-1};closeDlg();cmd('record',o)}
+function airDlg(){const v=prompt('✈ Airplane mode on for how many seconds?\nThen it goes off again. If a run is going, it pauses and goes on when the internet is back.','20');
+ const n=parseFloat(v);if(!(n>0))return;cmd('airplane',{secs:Math.min(600,n),resume:true})}
+function laterDlg(){if(S.running)return toast('Stop KeyPresser first');
+ const q=[['15 min',{minutes:15}],['30 min',{minutes:30}],['1 hour',{hours:1}],['2 hours',{hours:2}]];
+ dlg('⏰ Start later',`<div class="hint" style="color:var(--mute)">Starts the open sequence on its own - a countdown shows on the screen.</div>
+  <div class="chips" style="margin:10px 0">${q.map(([t,a],i)=>`<button class="chip" onclick='laterGo(${JSON.stringify(a)})'>${t}</button>`).join('')}</div>
+  ${F('In',`<input class="in n" id="lt_n" value="45"><select class="sl" id="lt_u"><option value="minutes">minutes</option><option value="hours">hours</option></select>`)}
+  ${F('…or at',`<input class="in n" id="lt_at" placeholder="14:30">`)}
+  <div class="tog on" id="lt_aw" onclick="this.classList.toggle('on')"><i></i>☕ Keep the PC awake (no sleep, screen stays on)</div>`,
+  `${S.sched?`<button class="ghost" onclick="cmd('cancel_later');closeDlg()">✖ Cancel the timer</button>`:''}<button class="ok" onclick="laterGo()">⏰ Set timer</button>`)}
+async function laterGo(a){const aw=$('lt_aw').classList.contains('on');
+ if(!a){const at=$('lt_at').value.trim();a=at?{at}:{[$('lt_u').value]:+$('lt_n').value}}
+ const r=await cmd('start_later',Object.assign({awake:aw},a));if(r&&r.ok)closeDlg()}
+function render(){
+  {const c=$('schedchip'),sc=S.sched;if(c){c.style.display=sc&&!S.running?'flex':'none';
+   if(sc){const l=Math.max(0,Math.round(sc.at-Date.now()/1000)),h=Math.floor(l/3600),m=Math.floor(l%3600/60),x=l%60;
+    $('schedtxt').textContent='⏰ Starts in '+(h?h+':'+String(m).padStart(2,'0'):String(m).padStart(2,'0'))+':'+String(x).padStart(2,'0');
+    $('schedsub').textContent='at '+sc.at_text+(sc.awake?' · ☕ PC awake':'')}}}
+  if(ANDROID){const ab=$('accbar');if(ab)ab.style.display=S.access===false?'block':'none'}
+  const ub=$('updbtn');
+  if(S.updating!=null){ub.style.display='';ub.textContent='⬆ '+Math.round(S.updating*100)+'%';ub.onclick=null}
+  else{ub.style.display=S.update?'':'none';ub.textContent='🆕 Update';ub.onclick=updDlg}
+  // project + sequences
+  const p=$('proj');
+  if(p._sig!==S.projects.join('|')+S.project){p.innerHTML=S.projects.map(x=>`<option${x==S.project?' selected':''}>${esc(x)}</option>`).join('');p._sig=S.projects.join('|')+S.project}
+  p.disabled=S.running;
+  $('seqbar').innerHTML=S.seqs.map((q,i)=>`<button class="seqtab ${i==S.cur?'cur':''}" ${S.running?'disabled':''} onclick="cmd('select_seq',{i:${i}})">📂 ${esc(q.name)}<span class="n">${q.n}</span></button>`).join('');
+  // steps (re-render only when they change)
+  const ns=JSON.stringify([S.cur,S.steps,S.running]);
+  if(ns!==sig&&!dragging){sig=ns;const box=$('steps');
+    if(!S.steps.length)box.innerHTML='<div class="empty">No steps yet.<br><br>Tap <b>＋ Add step</b> or <b>⏺ Record</b>.</div>';
+    else box.innerHTML=S.steps.map((s,i)=>`<div class="step" data-i="${i}" onclick="pick(${i})" ondblclick="editStep(${i})">
+      <div class="handle" onpointerdown="dragStart(event,${i})" title="Drag to move">⠿</div>
+      <div class="num">${i+1}</div>
+      <div class="desc"><div class="t">${s.name?`<b>${esc(s.name)}</b>`:''}${esc(s.desc)}</div>
+        <div class="m">${s.wait?('then wait '+esc(s.wait)):''}${s.once?'<span class="tag once">only once</span>':''}${s.chance?`<span class="tag">🎲 ${s.chance}%</span>`:''}</div></div>
+      <div class="acts"><button title="Edit" onclick="event.stopPropagation();editStep(${i})">✏️</button>
+        <button title="Copy" onclick="event.stopPropagation();cmd('copy_step',{i:${i}})">⧉</button>
+        <button title="Test this step" onclick="event.stopPropagation();cmd('test_step',{i:${i}})">▶</button>
+        <button title="Delete" onclick="event.stopPropagation();del(${i})">🗑</button></div></div>`).join('');
+  }
+  document.querySelectorAll('.step').forEach(e=>{const i=+e.dataset.i;
+    e.classList.toggle('sel',i==sel&&!S.running);e.classList.toggle('now',S.running&&i==S.now)});
+  if(S.running&&S.now>=0){const e=document.querySelector(`.step[data-i="${S.now}"]`);
+    if(e&&e._seen!==S.rev){e._seen=S.rev;e.scrollIntoView({block:'nearest',behavior:'smooth'})}}
+  // sequence settings
+  if(document.activeElement!==$('loops'))$('loops').value=S.loops;
+  if(document.activeElement!==$('delay'))$('delay').value=S.delay;
+  const T=[['stop','Stop'],['next','Next sequence'],['goto','Go to sequence'],['project','Open project']];
+  $('then').innerHTML=T.map(([k,t])=>`<button class="chip ${S.then==k?'on':''}" onclick="cmd('set_then',{then:'${k}'})">${t}</button>`).join('');
+  let ex='';
+  if(S.then=='goto')ex=`<select class="sel" onchange="cmd('set_then',{then:'goto',then_seq:this.value})">${S.seqs.map(q=>`<option${q.name==S.then_seq?' selected':''}>${esc(q.name)}</option>`).join('')}</select>`;
+  if(S.then=='project')ex=`<select class="sel" onchange="cmd('set_then',{then:'project',then_project:this.value})"><option value="">(choose project)</option>${S.projects.filter(x=>x!=S.project).map(x=>`<option${x==S.then_project?' selected':''}>${esc(x)}</option>`).join('')}</select><div class="sub" style="color:var(--mute);font-size:12px;margin-top:4px">opens it and presses START</div>`;
+  if($('then_extra')._ex!==ex){$('then_extra').innerHTML=ex;$('then_extra')._ex=ex}
+  // live
+  const L=S.live||{};
+  $('lv_st').textContent=S.running?(S.paused?'⏸ Paused':(L.step||'Running…')):'Ready';
+  $('lv_sub').textContent=S.running?(L.cd?(L.cd.what+' · '+L.cd.left.toFixed(1)+' s'):(L.desc||'')):(S.steps.length+' steps');
+  $('lv_prog').style.width=(S.running&&L.cd&&L.cd.total>0?Math.max(0,100-100*L.cd.left/L.cd.total):0)+'%';
+  const rd=$('lv_read');
+  if(L.read&&L.read.text){rd.style.display='';rd.className='read '+(L.read.ok?'ok':'no');
+    rd.innerHTML=`${L.read.ok?'✔':'✖'} ${esc(L.read.text)}${L.read.action?`<div style="color:var(--mute);font-size:12px">→ ${esc(L.read.action)}</div>`:''}`}
+  else rd.style.display='none';
+  const V=S.vars||{};$('vars').innerHTML=Object.keys(V).length?Object.keys(V).map(k=>`<b>${esc(k)}</b><span>${esc(V[k])}</span>`).join(''):'<span style="color:var(--mute)">none - tap 🏷 Vars</span>';
+  // mode
+  const tm=S.mode=='timers';$('m_seq').className=tm?'':'on';$('m_tim').className=tm?'on':'';
+  $('seqview').style.display=tm?'none':'';$('timersview').style.display=tm?'':'none';
+  $('seqsettings').style.display=tm?'none':'';
+  if(tm){if(!META)meta().then(()=>{$('timers')._sig='';renderTimers()});else renderTimers()}
+  // footer
+  const sb=$('startbtn');sb.textContent=S.running?'⏹ Stop':'▶ Start';sb.className='big '+(S.running?'stop':'go');
+  applyZoom(S.zoom);
+  const hs=$('hstart');hs.textContent=S.running?'⏹ Stop':'▶ Start';hs.className='hbtn hstart '+(S.running?'stop':'go');
+  const hp=$('hpause');hp.style.display=S.running?'':'none';hp.textContent=S.paused?'▶':'⏸';hp.title=S.paused?'Resume':'Pause';
+  $('pausebtn').style.display=S.running?'':'none';$('pausebtn').textContent=S.paused?'⏯ Resume':'⏸ Pause';
+  $('dot').className='dot'+(S.running?(S.paused?' pau':' run'):'');
+  $('st_a').textContent=S.status||'Ready';$('st_b').textContent=S.counts||'';
+  const c=$('cloud');c.className='hbtn cloud'+(S.remote.live?' live':S.remote.connected?' on':'');
+  c.textContent=S.remote.live?'⚡ LIVE':(S.remote.connected?'☁ ✔':(S.remote.on?'☁ ✖':'☁'));
+  document.title=(S.remote.live?'⚡ LIVE · ':'')+'KeyPresser · '+S.project;
+}
+function pick(i){sel=i;render()}
+function del(i){if(confirm('Delete step '+(i+1)+'?'))cmd('delete_step',{i})}
+$('proj').onchange=e=>cmd('switch_project',{name:e.target.value});
+// ---- drag & drop (mouse + touch)
+function dragStart(ev,i){
+  if(S.running)return; ev.preventDefault();
+  const box=$('steps'), el=ev.target.closest('.step'), r=el.getBoundingClientRect();
+  const ph=el.cloneNode(true); ph.classList.add('gap'); ph.style.visibility='hidden';
+  el.after(ph); el.classList.add('drag'); el.style.position='fixed'; el.style.width=r.width+'px';
+  el.style.left=r.left+'px'; el.style.top=r.top+'px'; el.style.margin='0';
+  dragging={i,el,ph,dy:ev.clientY-r.top,to:i};
+  const move=e=>{el.style.top=(e.clientY-dragging.dy)+'px';
+    const items=[...box.querySelectorAll('.step:not(.drag)')];
+    let to=items.length-1;
+    for(let k=0;k<items.length;k++){const b=items[k].getBoundingClientRect();
+      if(e.clientY<b.top+b.height/2){to=k;break}}
+    const target=items[to]; if(target&&target!==ph){
+      if(e.clientY<target.getBoundingClientRect().top+target.offsetHeight/2)target.before(ph);else target.after(ph)}
+    const bb=box.getBoundingClientRect();
+    if(e.clientY<bb.top+40)box.scrollTop-=12;if(e.clientY>bb.bottom-40)box.scrollTop+=12;};
+  const up=()=>{removeEventListener('pointermove',move);removeEventListener('pointerup',up);
+    const order=[...box.querySelectorAll('.step')].filter(x=>x!==el);
+    const to=order.indexOf(ph); el.remove(); ph.remove(); const from=dragging.i; dragging=null; sig='';
+    if(to>=0&&to!==from){sel=to;cmd('move_step',{from,to})}else render()};
+  addEventListener('pointermove',move);addEventListener('pointerup',up);
+}
+addEventListener('keydown',e=>{if(!S||S.running||['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)||document.querySelector('.ovl'))return;
+  if(e.key=='ArrowDown'){sel=Math.min(S.steps.length-1,sel+1);render()}
+  if(e.key=='ArrowUp'){sel=Math.max(0,sel-1);render()}
+  if(e.key=='Enter')editStep(sel);if(e.key=='Delete')del(sel)});
+
+// ================= step editor =================
+let META=null; const EDS={}; let EDN=0;
+async function meta(){ if(!META){const r=await fetch('/api/meta',{headers:{'X-KP':TOKEN}});META=await r.json()} return META }
+async function job(kind,args){
+  const d=await cmd('job',Object.assign({kind},args||{})); if(!d||!d.job)return {};
+  for(let k=0;k<1200;k++){await new Promise(r=>setTimeout(r,250));
+    const r=await fetch('/api/job?id='+d.job,{headers:{'X-KP':TOKEN}}); const j=await r.json();
+    if(j.done)return j}
+  return {}
+}
+const TYPES=ANDROID?[['click','👆 Tap'],['swipe','👉 Swipe'],['key','⌨ Key / Back'],['app','📱 Open app'],['link','🔗 Link'],['wait','⏱ Wait'],['read','🔍 Read'],
+ ['paste','📋 Type / paste'],['group','🗂 Group'],['find','🎯 Find & tap'],['count','🔢 Count'],['set','🧮 Set var'],
+ ['if','🔀 If var'],['ai','🤖 AI reply'],['airplane','✈ Airplane']]:[['click','🖱 Click'],['key','⌨ Key'],['link','🔗 Link'],['wait','⏱ Wait'],['read','🔍 Read'],
+ ['paste','📋 Paste'],['group','🗂 Group'],['find','🎯 Find'],['count','🔢 Count'],['set','🧮 Set var'],
+ ['if','🔀 If var'],['ai','🤖 AI reply']];
+function DEF(t,M){return ({
+ click:{x:0,y:0,button:'Left',times:1,tmin:0.5,tmax:1,amin:0,amax:2},
+ key:{key:ANDROID?'Back':'Right Arrow (next)',times:1,tmin:0.5,tmax:1,amin:0,amax:2},
+ swipe:{x:540,y:1500,x2:540,y2:600,ms:300,times:1,tmin:0.5,tmax:1,amin:0,amax:1},
+ airplane:{secs:20,wait_net:60,on_no:'Continue',amin:1,amax:2},
+ app:{pkg:'',app_label:'',amin:2,amax:3},
+ link:{url:'',browser:'',profile_dir:'',profile_name:'',maximize:true,new_window:false,private:false,amin:3,amax:5},
+ wait:{amin:2,amax:2},
+ read:{x:600,y:400,aw:300,ah:60,method:'auto',whole:ANDROID,mmode:'contains',pattern:'',op:'>',num:0,allw:false,save_as:'',timeout:0,on_yes:'Continue',on_no:'Stop',amin:0,amax:1},
+ find:{keyword:'',fmode:'contains',whole:ANDROID,x:600,y:400,aw:600,ah:400,method:'auto',which:'first',n:1,nx:0,ny:0,near:'',button:'Left',dx:0,dy:0,timeout:0,look:'',conf:85,scales:false,on_yes:'Continue',on_no:'Stop',amin:0,amax:1},
+ count:{by:'count',keyword:'',fmode:'contains',whole:ANDROID,x:600,y:400,aw:600,ah:400,method:'auto',save_as:'count',use:'save',use_step:1,use_seq:'',use_n:'',op:'any',num:0,timeout:0,on_yes:'Continue',on_no:'Stop',amin:0,amax:1},
+ paste:{click_first:false,cx:0,cy:0,source:'fixed',text:'',x:600,y:400,aw:300,ah:60,method:'auto',pmode:'contains',pairs:[{find:'',paste:''}],nomatch:'default',default:'',enter:false,how:'paste',amin:0,amax:1},
+ group:{steps:[],times:1,tmin:0.5,tmax:1,amin:0,amax:1},
+ set:{var:'',op_set:'+',value:'1',keep:false,amin:0,amax:0},
+ if:{var:'',op:'=',value:'',on_yes:'Continue',on_no:'Continue',amin:0,amax:0},
+ ai:{ai_src:ANDROID?'whole':'box',ai_text:'{read}',prompt:M.ai_prompt,min_words:10,save_as:'reply',model:M.ai_model,x:600,y:400,aw:600,ah:300,on_yes:'Continue',on_no:'Stop',amin:0,amax:1}
+})[t]}
+function V(id,k,v){const e=EDS[id];e.E[k]=v;e.dirty=true}
+function readyText(E){return (E.ready||[]).map(r=>r.words+' => '+(r.replies||[]).join(' || ')).concat((E.ready_default||[]).length?['* => '+E.ready_default.join(' || ')]:[]).join('\n')}
+function readyUI(id){const E=EDS[id].E;if(E.ready_text==null)E.ready_text=readyText(E);if(!E.ready_mode)E.ready_mode='fallback';
+ return sec('💬 Ready replies (by words in the mail)',chips(id,'ready_mode',[['fallback','Only if the AI fails'],['first','Ready replies first, else AI'],['only','Ready replies only (no AI)']])
+  +`<textarea class="in w" rows=5 style="width:100%" placeholder="invoice | bill => Thanks, got the invoice. || Received, thank you!&#10;* => Thank you for your email." oninput='V(${id},"ready_text",this.value)'>${esc(E.ready_text)}</textarea>`
+  +`<button class="mini" onclick="readyEx(${id})">＋ Example rules</button>`,
+  'One rule per line: <b>words => reply</b>. a | b = any of the words · || = more replies (one is picked at random) · <b>* =></b> = when no words match · {name} works · \\n = new line')}
+function readyEx(id){const E=EDS[id].E;E.ready_text=(E.ready_text?E.ready_text+'\n':'')+'invoice | payment | bill => Thank you, I have received it. I will check and get back to you soon. || Thanks for sending this, I will look at it today.\nmeeting | call | schedule => Thanks for reaching out. That time works for me, please send the details.\n* => Thank you for your email. I will reply to you soon.';EDS[id].dirty=true;R(id)}
+function N(id,k,v){V(id,k,v===''?'':(isNaN(+v)?v:+v))}
+function R(id){EDS[id].render()}
+function chips(id,k,opts,cb){const E=EDS[id].E;return `<div class="chips">${opts.map(o=>{const [v,t]=Array.isArray(o)?o:[o,o];
+  return `<button class="chip ${String(E[k]??'')===String(v)?'on':''}" onclick='V(${id},"${k}",${JSON.stringify(v)});${cb||''}R(${id})'>${esc(t)}</button>`}).join('')}</div>`}
+function tog(id,k,t){const E=EDS[id].E;return `<div class="tog ${E[k]?'on':''}" onclick='V(${id},"${k}",${!E[k]});R(${id})'><i></i>${esc(t)}</div>`}
+function inp(id,k,ph,cls){const E=EDS[id].E;return `<input class="in ${cls||'w'}" value="${esc(E[k]??'')}" placeholder="${esc(ph||'')}" oninput='V(${id},"${k}",this.value)'>`}
+function num(id,k,cls){const E=EDS[id].E;return `<input class="in ${cls||'n'}" inputmode="decimal" value="${esc(E[k]??'')}" oninput='N(${id},"${k}",this.value)'>`}
+function ta(id,k,ph){const E=EDS[id].E;return `<textarea class="ta" placeholder="${esc(ph||'')}" oninput='V(${id},"${k}",this.value)'>${esc(E[k]??'')}</textarea>`}
+function selF(id,k,opts,blank){const E=EDS[id].E;return `<select class="sl" onchange='V(${id},"${k}",this.value);R(${id})'>${blank!==undefined?`<option value="">${esc(blank)}</option>`:''}${opts.map(o=>{const [v,t]=Array.isArray(o)?o:[o,o];return `<option value="${esc(v)}" ${String(E[k])===String(v)?'selected':''}>${esc(t)}</option>`}).join('')}</select>`}
+function F(label,html){return `<div class="f"><label>${label}</label>${html}</div>`}
+function sec(h,body,hint){return `<div class="sec"><div class="h">${h}</div>${body}${hint?`<div class="hint">${hint}</div>`:''}</div>`}
+
+async function pickInto(id,kx,ky){const r=await job('pick');if(r.x!=null){V(id,kx,r.x);V(id,ky,r.y);R(id);toast('📍 '+r.x+', '+r.y)}}
+async function boxInto(id){const r=await job('box');if(r.x!=null){const E=EDS[id].E;Object.assign(E,{x:r.x,y:r.y,aw:r.aw,ah:r.ah});
+  if('whole' in E)E.whole=false;R(id);toast('▭ box '+r.aw+'×'+r.ah)}}
+function showBox(id){const E=EDS[id].E;job('show',{x:E.x,y:E.y,aw:E.aw,ah:E.ah})}
+async function cutInto(id){const r=await job('cut');if(r.error)return toast('✖ '+r.error);if(!r.img)return;
+ Object.assign(EDS[id].E,{img:r.img,img_w:r.w,img_h:r.h});EDS[id].dirty=true;R(id);toast('✂ Picture cut: '+r.w+'×'+r.h)}
+function boxUI(id,txt){const E=EDS[id].E;return `<div class="f"><button class="btn-add mini" onclick="boxInto(${id})">▭ Draw box on screen</button>
+  <button class="mini" onclick="showBox(${id})">👁 Show box</button><button class="mini" onclick="pickInto(${id},'x','y')">📍 Pick centre</button></div>
+  ${F('Centre X / Y',num(id,'x')+num(id,'y'))}${F('Box W / H',num(id,'aw')+num(id,'ah'))}${txt?`<div class="hint">${txt}</div>`:''}`}
+function methodUI(id){if(ANDROID)return '';return F('Read with',chips(id,'method',[['auto','Auto'],['uia','Windows text'],['ocr','OCR (picture)']]))}
+function timesUI(id){const E=EDS[id].E;return sec('🔁 Repeat',F('How many times',`<input class="in n" value="${esc(E.times_expr||E.times||1)}" oninput='V(${id},"times_expr",this.value);V(${id},"times",this.value)'>`)
+  +F('Gap between (s)',num(id,'tmin')+'–'+num(id,'tmax')),'A number, or a formula like n/10, round(N*40/100), min(n,50), rand(1,5)')}
+function branchUI(id){const E=EDS[id].E,M=META;let h='';
+  for(const [side,title] of [['yes',E.type=='find'?'✔ If found (after clicking)':E.type=='ai'?'✔ If the AI wrote a reply':'✔ If yes / true'],['no',E.type=='find'?'✖ If not found':E.type=='ai'?'✖ If it failed':'✖ If not']]){
+    const a=E['on_'+side];const sp=E[side+'_set']||{};
+    let ex='';
+    if(a=='Go to step')ex=F('Step number',num(id,side+'_step'));
+    if(a=='Go to sequence'||a=='Run sequence & return')ex=F('Sequence',selF(id,side+'_seq',M.seqs));
+    if(a=='Open project')ex=F('Project',selF(id,side+'_project',M.projects,'(choose)'));
+    const ops=[['','No change'],['+','➕ Add'],['-','➖ Subtract'],['=','= Set to'],['formula','🧮 Formula']];
+    const cur=sp.var?(sp.op||'='):'';
+    h+=`<div class="br ${side=='no'?'no':''}"><b>${title}</b>${chips(id,'on_'+side,M.actions)}${ex}
+     <div class="hint" style="margin-top:8px">🧮 and change a variable:</div>
+     <div class="chips">${ops.map(([v,t])=>`<button class="chip ${cur===v?'on':''}" onclick='setBr(${id},"${side}","${v}")'>${t}</button>`).join('')}</div>
+     ${cur?`<div class="f"><input class="in" style="width:130px" list="dl_vars" placeholder="variable" value="${esc(sp.var||'')}" oninput='brv(${id},"${side}","var",this.value)'>
+       <span>${cur=='+'?'+':cur=='-'?'−':'='}</span><input class="in w" placeholder="value" value="${esc(sp.value??'1')}" oninput='brv(${id},"${side}","value",this.value)'></div>`:''}</div>`}
+  return sec('➡ Then',F('Keep checking up to',num(id,'timeout')+' sec')+h)}
+function setBr(id,side,op){const E=EDS[id].E;if(!op){delete E[side+'_set']}else{E[side+'_set']=Object.assign({var:'',value:'1'},E[side+'_set']||{},{op})}EDS[id].dirty=true;R(id)}
+function brv(id,side,k,v){const E=EDS[id].E;E[side+'_set']=E[side+'_set']||{op:'+'};E[side+'_set'][k]=v;EDS[id].dirty=true}
+
+const PANELS={
+ click:id=>sec(ANDROID?'👆 Where':'🖱 Where',`<div class="f"><button class="btn-add mini" onclick="pickInto(${id},'x','y')">📍 Pick the point on screen</button></div>`+F('X / Y',num(id,'x')+num(id,'y'))+F(ANDROID?'Tap':'Click',chips(id,'button',ANDROID?[['Left','Tap'],['Double','Double tap'],['Right','Long press']]:['Left','Right','Double'])))+timesUI(id),
+ swipe:id=>sec('👉 Swipe',`<div class="f"><button class="btn-add mini" onclick="pickInto(${id},'x','y')">📍 Pick the start</button><button class="btn-add mini" onclick="pickInto(${id},'x2','y2')">📍 Pick the end</button></div>`
+   +F('From X / Y',num(id,'x')+num(id,'y'))+F('To X / Y',num(id,'x2')+num(id,'y2'))+F('Time (ms)',num(id,'ms'))
+   +`<div class="chips">${[['⬆ Up',540,1500,540,600],['⬇ Down',540,600,540,1500],['⬅ Left',900,1200,150,1200],['➡ Right',150,1200,900,1200]].map(([t,a,b,c,d])=>`<button class="chip mini" onclick='Object.assign(EDS[${id}].E,{x:${a},y:${b},x2:${c},y2:${d}});EDS[${id}].dirty=true;R(${id})'>${t}</button>`).join('')}</div>`)+timesUI(id),
+ airplane:id=>sec('✈ Airplane mode on, then off again',F('Turn on for',num(id,'secs')+' s')+F('Then wait for internet up to',num(id,'wait_net')+' s')
+   +`<div class="hint">The phone pulls down Quick Settings and taps the ✈ tile, waits, taps it again. The screen must be on and unlocked. The server connection drops meanwhile - that is normal.</div>`
+   +F('If the internet is not back',chips(id,'on_no',[['Continue','Go on'],['Stop','Stop']]))),
+ app:id=>{const E=EDS[id].E,M=META;return sec('📱 Which app',`<select class="sl" style="width:100%" onchange='const o=this.options[this.selectedIndex];V(${id},"pkg",this.value);V(${id},"app_label",o.text);R(${id})'>
+   <option value="">(choose an app)</option>${(M.apps||[]).map(([p,l])=>`<option value="${esc(p)}" ${E.pkg==p?'selected':''}>${esc(l)}</option>`).join('')}</select>`)},
+ key:id=>{const E=EDS[id].E,M=META;const custom=!M.keys.includes(E.key);
+   if(ANDROID)return sec('⌨ Key',chips(id,'key',M.keys)+`<div class="hint" style="margin-top:10px">…or letters to type into the box that has the cursor:</div>
+   <div class="f"><input class="in w" placeholder="j · hello" value="${custom?esc(E.key):''}" oninput='V(${id},"key",this.value||"Back")'></div>`)+timesUI(id);
+   return sec('⌨ Key',chips(id,'key',M.keys)+`<div class="hint" style="margin-top:10px">…or ANY key / combo:</div>
+   <div class="f"><input class="in w" placeholder="j · shift+j · ctrl+enter · F5" value="${custom?esc(E.key):''}" oninput='V(${id},"key",this.value||"Right Arrow (next)")'></div>
+   <div class="chips">${['j','k','e','shift+j','ctrl+enter','alt+left','F5','#','esc','tab'].map(k=>`<button class="chip mini" onclick='V(${id},"key","${k}");R(${id})'>${k}</button>`).join('')}</div>`)+timesUI(id)},
+ link:id=>{const E=EDS[id].E,M=META;const pro=(M.profiles[E.browser]||[]);
+   let pf='';if(E.browser){pf=F('Profile',`<select class="sl" onchange='lprof(${id},this.value)'><option value="">Last used profile</option>
+     ${pro.map(([d,n])=>`<option value="${esc(d)}|${esc(n)}" ${E.profile_dir==d?'selected':''}>${esc(n)} [${esc(d)}]</option>`).join('')}
+     ${M.vars.map(v=>`<option value="{${v}}|{${v}}" ${E.profile_dir=='{'+v+'}'?'selected':''}>from variable {${v}}</option>`).join('')}</select>`)
+     +tog(id,'new_window','Open in a new window')+tog(id,'private','Incognito / InPrivate')}
+   return sec('🔗 Link',`<div class="f">${inp(id,'url','https://…')}</div><div class="f"><button class="mini" style="background:#e11d48;color:#fff" onclick="gmail(${id})">✉ Gmail search</button></div>`)
+     +(ANDROID?sec('🌐 Open in',chips(id,'browser',[['','Default app'],['Chrome','Chrome']])):'')+(ANDROID?'':sec('🌐 Open in',chips(id,'browser',[['','Default browser'],['Chrome','Chrome'],['Edge','Edge'],['{browser}','{browser} variable']],`V(${id},"profile_dir","");V(${id},"profile_name","");`)+pf+tog(id,'maximize','⛶ Open maximized (full size window)')))},
+ wait:id=>sec('⏱ Wait',F('Wait (sec)',num(id,'amin')+'–'+num(id,'amax')),'Two different numbers = a random time between them.'),
+ read:id=>{const E=EDS[id].E;let m='';
+   if(E.mmode=='number')m=F('The number is',chips(id,'op',['>','<','=','≥','≤'])+num(id,'num'));
+   else m=`<div class="f">${inp(id,'pattern',E.mmode=='regex'?'regex like \\(?[1-4]\\s+unread':'word or phrase (a | b | c = any)')}</div>`+(E.mmode!='regex'?chips(id,'allw',[[false,'Any of the words'],[true,'All of the words']]):'');
+   return sec('🔍 Where to read',(ANDROID?tog(id,'whole','Read the whole screen')+(E.whole?'':boxUI(id)):boxUI(id))+methodUI(id))+sec('✔ It matches if',chips(id,'mmode',[['contains','Contains'],['equals','Equals'],['regex','Regex'],['number','Number']])+m
+     +F('Save number as',inp(id,'save_as','(optional) like n','n')))+branchUI(id)},
+ find:id=>{const E=EDS[id].E;let w='';
+   if(E.which=='number')w=F('Number',num(id,'n'));
+   if(E.which=='nearest')w=`<div class="f"><button class="mini" onclick="pickInto(${id},'nx','ny')">📍 Pick the spot</button>${num(id,'nx')}${num(id,'ny')}</div>`;
+   if(E.which=='next to word')w=F('Word near it',inp(id,'near','like Mary'));
+   const pic=E.look=='picture';
+   return sec('🎯 Look for',chips(id,'look',[['','🔤 Words'],['picture','🖼 Picture']]))
+    +(pic?sec('🖼 The picture to find',`<div class="f" style="align-items:center;gap:12px">${E.img?`<img src="data:image/png;base64,${E.img}" style="max-width:260px;max-height:160px;border:2px solid var(--line);border-radius:8px;background:#fff;image-rendering:pixelated">
+       <span class="hint">${E.img_w||'?'}×${E.img_h||'?'} px</span>`:'<span class="hint">No picture yet.</span>'}
+       <button class="btn-add mini" onclick="cutInto(${id})">✂ ${E.img?'Cut again':'Cut it from the screen'}</button></div>
+     <div class="hint">Drag a tight box round the icon, arrow or button - only the part that always looks the same.</div>`
+     +F('Match at least',num(id,'conf')+'%')+`<div class="hint">85% is good. Lower = also finds look-alikes; higher = only the exact picture.</div>`
+     +tog(id,'scales','Also find it bigger / smaller (other zoom)'))
+    :sec('🎯 Find this word / button',`<div class="f">${inp(id,'keyword','Accept | OK | Yes')}</div>`+chips(id,'fmode',[['contains','Contains'],['equals','Equals'],['regex','Regex']])
+     +F('✖ But not',inp(id,'not_kw','Leave site | Cancel'))+`<div class="hint">Skips a match whose text has any of these words - like <b>-word</b> in Google.</div>`))
+    +sec('🔍 Where',tog(id,'whole','Search the whole screen')+(E.whole?'':boxUI(id))+(pic?'':methodUI(id)))
+    +sec('🖱 Click',F('🎲 Click chance',num(id,'chance')+'%')+F('If more than one',chips(id,'which',[['first','First'],['last','Last'],['number','Number'],['nearest','Nearest to spot'],['next to word','Next to word'],['random','Random (new each time)']]))+w
+      +F('Click',chips(id,'button',[['Left','Left'],['Right','Right'],['Double','Double'],['None','No click (just check)']]))+F('Offset X / Y',num(id,'dx')+num(id,'dy'))
+      +`<div class="hint">Offset moves the click from the middle of what was found - e.g. X 40 clicks 40 px to the right of it.</div>`)+branchUI(id)},
+ count:id=>{const E=EDS[id].E,M=META;let u='';
+   if(E.use=='step')u=F('Run step',num(id,'use_step'));if(E.use=='seq')u=F('Sequence',selF(id,'use_seq',M.seqs));
+   return sec('🔢 Get the number by',chips(id,'by',[['count','Counting a word'],['read','Reading the number']])
+     +(E.by=='count'?`<div class="f">${inp(id,'keyword','word to count (a | b = both)')}</div>`+chips(id,'fmode',[['contains','Contains'],['equals','Equals'],['regex','Regex']])+F('✖ But not',inp(id,'not_kw','words to skip')):''))
+    +sec('🔍 Where',tog(id,'whole','Search the whole screen')+(E.whole?'':boxUI(id))+methodUI(id))
+    +sec('💾 Use it',F('Save it as',inp(id,'save_as','count','n'))+chips(id,'use',[['save','Just save it'],['step','Run a step N times'],['seq','Run a sequence N times']])+u
+      +(E.use!='save'?F('N =',inp(id,'use_n','count  or  round(count*40/100)')):'')
+      +F('Check',chips(id,'op',['any','=','>','<','≥','≤'])+(E.op!='any'?num(id,'num'):'')))+branchUI(id)},
+ paste:id=>{const E=EDS[id].E;let src='';
+   if(E.source=='fixed')src=`${ta(id,'text','text to paste - {reply} {user} {read} work')}`;
+   else src=boxUI(id)+methodUI(id)+F('Match',chips(id,'pmode',[['contains','Contains'],['equals','Equals'],['regex','Regex']]))
+     +`<div class="hint">If the screen text matches → paste:</div>`+(E.pairs||[]).map((p,k)=>`<div class="f"><input class="in w" placeholder="find" value="${esc(p.find)}" oninput='pairV(${id},${k},"find",this.value)'><span>→</span><input class="in w" placeholder="paste" value="${esc(p.paste)}" oninput='pairV(${id},${k},"paste",this.value)'><button class="mini" onclick="pairDel(${id},${k})">✖</button></div>`).join('')
+     +`<button class="mini" onclick="pairAdd(${id})">＋ Add pair</button>`+F('No match',chips(id,'nomatch',[['default','Paste default'],['skip','Skip'],['stop','Stop']]))+(E.nomatch=='default'?F('Default',inp(id,'default')):'');
+   return sec('📍 Where',tog(id,'click_first','Click a spot first')+(E.click_first?`<div class="f"><button class="mini" onclick="pickInto(${id},'cx','cy')">📍 Pick</button>${num(id,'cx')}${num(id,'cy')}</div>`:''))
+    +sec('📋 What to paste',chips(id,'source',[['fixed','Fixed text'],['ocr','Pick by OCR (pairs)']])+src)
+    +sec('⌨ How',chips(id,'how',[['paste','Paste'],['type','Type letters']])+tog(id,'enter','Press Enter after'))},
+ group:id=>{const E=EDS[id].E,M=META;const subs=E.steps||[];
+   return sec('🗂 Sub-steps',(subs.length?subs.map((s,k)=>`<div class="subst"><span class="num">${k+1}</span><span class="d">${esc(s.name?s.name+' · ':'')}${esc(subDesc(s))}</span>
+     <button class="mini" onclick="subEd(${id},${k})">✏</button><button class="mini" title="Run this sub-step once" onclick="cmd('test_step_data',{step:clean(EDS[${id}].E.steps[${k}])})">▶</button><button class="mini" onclick="subMv(${id},${k},-1)">▲</button><button class="mini" onclick="subMv(${id},${k},1)">▼</button><button class="mini" onclick="subDel(${id},${k})">🗑</button></div>`).join(''):'<div class="hint">No sub-steps yet.</div>')
+     +`<button class="btn-add mini" style="margin-top:6px" onclick="subEd(${id},-1)">＋ Add sub-step</button>`)+timesUI(id)
+    +sec('🔁 Repeat for each value of a variable',selF(id,'foreach',M.vars,'(off)'),'Example: user = 0-10, then u/{user} in a link opens Gmail user 0…10')
+    +sec('👥 Run for each account',(E.accounts||[]).map((a,k)=>`<div class="subst"><span class="d">${esc([a.browser,a.profile_name||a.profile_dir,a.gmail?('Gmail '+(String(a.gmail).includes('@')?a.gmail:'u/'+a.gmail)):''].filter(Boolean).join(' · ')||'(same as the link)')}</span><button class="mini" onclick="accDel(${id},${k})">🗑</button></div>`).join('')
+      +`<div class="f">${ANDROID?'':`<button class="mini" onclick="accAll(${id},'Chrome')">＋ All Chrome profiles</button><button class="mini" onclick="accAll(${id},'Edge')">＋ All Edge profiles</button>`}
+        <button class="mini" onclick="accN(${id})">＋ Gmail u/0…u/N</button></div>`+((E.accounts||[]).length?tog(id,'acc_close','Close the browser window after each account'):''))
+    +sec('🎲 Run only sometimes',F('Run it',num(id,'chance')+'% of the time')+chips(id,'chance',[['100','Always'],['70','70%'],['50','50%'],['30','30%']]),
+      'Example: Reply → AI → Paste → Send inside a group at 50% = it replies to about half of the mails (random). Else it skips to the next step.')},
+ set:id=>{const E=EDS[id].E;return sec('🧮 Set a variable',F('Variable',`<input class="in" style="width:160px" list="dl_vars" value="${esc(E.var||'')}" oninput='V(${id},"var",this.value)'>`)
+   +chips(id,'op_set',[['=','= Set to'],['+','➕ Add'],['-','➖ Subtract'],['formula','🧮 Formula']])+F('Value',inp(id,'value'))
+   +`<div class="chips">${[['++ (add 1)','+','1'],['-- (minus 1)','-','1'],['+ loop','+','loop'],['= 0 reset','=','0']].map(([t,o,v])=>`<button class="chip mini" onclick='V(${id},"op_set","${o}");V(${id},"value","${v}");R(${id})'>${t}</button>`).join('')}</div>`
+   +tog(id,'keep','Keep the new value after the run (saved)'),'Ready-made: {loop} loop number · {rep} repeat number in a group · {index} position in “repeat for each”')},
+ if:id=>{const E=EDS[id].E,M=META;const ch=E.op=='🎲 chance %';
+   return sec('🔀 If',(ch?'':F('Variable',`<input class="in" style="width:160px" list="dl_vars" value="${esc(E.var||'')}" oninput='V(${id},"var",this.value)'>`))+chips(id,'op',M.if_ops)
+    +F(ch?'Yes … % of the time':'Value',inp(id,'value',ch?'50':'number, text or {other}')),ch?'🎲 Random: “yes” about this % of the time, else “no”.':'')+branchUI(id)},
+ ai:id=>{const E=EDS[id].E,M=META;let src='';if(E.ai_src=='box')src=boxUI(id,ANDROID?'Draw the box around the mail text.':'Draw the box around the mail text. It is read with OCR.');if(E.ai_src=='text')src=`<div class="f">${inp(id,'ai_text','{read}')}</div>`;
+   return sec('🔑 Gemini key: '+(M.gemini?'<span style="color:var(--ok)">✔ saved</span>':'<span style="color:var(--bad)">✖ not set</span>'),`<button class="mini" onclick="gkey(${id})">🔑 Set Gemini key</button>`)
+    +sec('1) What should the AI read?',chips(id,'ai_src',[['box','Screen box'],['whole','Whole screen'],['text','Text / variable']])+src)
+    +sec('2) What should it write?',ta(id,'prompt')+`<div class="hint">{text} = what it read · {min} = the word count</div>`+F('At least',num(id,'min_words')+'words'))
+    +sec('3) Save the reply as',F('{ … }',inp(id,'save_as','reply','n'))+F('Model',inp(id,'model')+`<button class="mini" onclick="models(${id})">🔄 Load models</button>`),'Then a 📋 Paste step with {reply} types it.')
+    +readyUI(id)+branchUI(id)}
+};
+function subDesc(s){const t=TYPES.find(x=>x[0]==s.type);return (t?t[1]:s.type)+' '+(s.key||s.url||s.keyword||s.var||s.text||'')}
+function lprof(id,v){const [d,n]=v.split('|');V(id,'profile_dir',d||'');V(id,'profile_name',n||'')}
+function gmail(id){gmailDlg(EDS[id].E.url||'',u=>{V(id,'url',u);R(id)})}
+function gkey(id){geminiDlg(()=>R(id))}
+async function models(id){toast('Loading models…');const r=await job('models');if(r.error)return toast('✖ '+r.error);
+  const m=prompt('Models:\n'+r.models.join('\n')+'\n\nType the model to use:',EDS[id].E.model);if(m){V(id,'model',m);R(id)}}
+function pairV(id,k,f,v){EDS[id].E.pairs[k][f]=v;EDS[id].dirty=true}
+function pairAdd(id){EDS[id].E.pairs=(EDS[id].E.pairs||[]).concat([{find:'',paste:''}]);R(id)}
+function pairDel(id,k){EDS[id].E.pairs.splice(k,1);R(id)}
+function subMv(id,k,d){const a=EDS[id].E.steps,j=k+d;if(j<0||j>=a.length)return;[a[k],a[j]]=[a[j],a[k]];EDS[id].dirty=true;R(id)}
+function subDel(id,k){if(confirm('Delete sub-step '+(k+1)+'?')){EDS[id].E.steps.splice(k,1);EDS[id].dirty=true;R(id)}}
+function subEd(id,k){const E=EDS[id].E;const st=k>=0?E.steps[k]:null;
+  openEditor(st,(k>=0?'Sub-step '+(k+1):'New sub-step'),out=>{if(k>=0)E.steps[k]=out;else E.steps.push(out);EDS[id].dirty=true;R(id)},true)}
+function accDel(id,k){EDS[id].E.accounts.splice(k,1);R(id)}
+function accAll(id,b){const P=META.profiles[b]||[];if(!P.length)return toast('No '+b+' profiles found');
+  const E=EDS[id].E;E.accounts=(E.accounts||[]).concat(P.map(([d,n])=>({browser:b,profile_dir:d,profile_name:n,gmail:''})));R(id)}
+function accN(id){const n=+prompt('How many Gmail accounts in one browser?','5');if(!(n>0))return;const E=EDS[id].E;
+  E.accounts=(E.accounts||[]).concat([...Array(Math.min(50,n)).keys()].map(k=>({browser:'',profile_dir:'',profile_name:'',gmail:String(k)})));R(id)}
+
+async function openEditor(step,title,onSave,local){
+  const M=await meta(); const id=++EDN;
+  const E=JSON.parse(JSON.stringify(step||DEF('click',M))); E.type=E.type||'click';
+  for(const [k,v] of Object.entries(DEF(E.type,M)))if(!(k in E))E[k]=v;
+  if(E.times_expr)E.times=E.times_expr;
+  if(E.type=='find'&&E.chance==null)E.chance=100;
+  const o=document.createElement('div');o.className='ovl';
+  o.innerHTML=`<div class="ed"><div class="top"><h3>${esc(title)}</h3><button class="ghost" onclick="edClose(${id})">✕</button></div>
+   <div class="body" id="edb${id}"></div><div class="bot"><button class="cancel" onclick="edClose(${id})">Cancel</button>
+   <button class="mini" onclick="edTest(${id})">▶ Test</button><button class="save" onclick="edSave(${id})">✔ Save</button></div></div>`;
+  o.addEventListener('click',e=>{if(e.target===o)edClose(id)});
+  document.body.appendChild(o);
+  EDS[id]={E,o,onSave,local,dirty:false,err:'',render(){
+    const b=$('edb'+id);const y=b.scrollTop;const E=this.E;
+    b.innerHTML=`<datalist id="dl_vars">${M.vars.map(v=>`<option value="${esc(v)}">`).join('')}</datalist>`
+     +sec('Step',F('Name',inp(id,'name','(optional)'))+F('Runs',chips(id,'run',[['every','Every loop'],['once','Only once (first loop)']]))
+      +`<div class="types">${TYPES.map(([t,l])=>`<button class="chip ${E.type==t?'on':''}" onclick="edType(${id},'${t}')">${l}</button>`).join('')}</div>`)
+     +(PANELS[E.type]?PANELS[E.type](id):'')
+     +(E.type!='wait'?sec('⏱ Then wait',F('Seconds',num(id,'amin')+'–'+num(id,'amax'))):'')
+     +(this.err?`<div class="err">${esc(this.err)}</div>`:'');
+    b.scrollTop=y}};
+  EDS[id].render();
+}
+function edType(id,t){const e=EDS[id];const keep={name:e.E.name,run:e.E.run,amin:e.E.amin,amax:e.E.amax};
+  e.E=Object.assign({},DEF(t,META),keep,{type:t});if(t=='find')e.E.chance=100;e.dirty=true;e.render()}
+function edClose(id){const e=EDS[id];if(e.dirty&&!confirm('Close without saving?'))return;e.o.remove();delete EDS[id]}
+function clean(E){const o=JSON.parse(JSON.stringify(E));if(o.type=='find'&&+o.chance>=100)delete o.chance;
+  if(['click','key','group'].includes(o.type)){if(isNaN(+o.times)){o.times_expr=String(o.times);o.times=1}else{o.times=+o.times;delete o.times_expr}}return o}
+async function edSave(id){const e=EDS[id];const st=clean(e.E);
+  if(e.local){const r=await cmd('check_step',{step:st});if(r&&r.ok===false){e.err=r.msg;e.render();return}
+    e.onSave(r.step||st);e.o.remove();delete EDS[id];return}
+  const r=await cmd('save_step',Object.assign({step:st},e.onSave));
+  if(r&&r.ok){sel=r.i;e.o.remove();delete EDS[id];sig=''}else{e.err=(r&&r.msg)||'Could not save';e.render()}}
+async function edTest(id){await cmd('test_step_data',{step:clean(EDS[id].E)})}
+async function editStep(i){const r=await fetch('/api/step?i='+i,{headers:{'X-KP':TOKEN}});const d=await r.json();
+  if(d.step)openEditor(d.step,'Step '+(i+1),{i})}
+function addStep(){openEditor(null,'New step',{i:-1,after:selIdx()})}
+
+
+// ================= stage 3: dialogs + timers =================
+function dlg(title,body,buttons,wide){closeDlg();const d=document.createElement('div');d.className='cdlg';d.id='cdlg';
+  d.innerHTML=`<div class="box" style="${wide?'width:min(920px,96vw)':''}"><div class="hd"><h3>${title}</h3><button class="ghost" onclick="closeDlg()">✕</button></div>
+  <div class="bd" id="cdbd">${body}</div><div class="ft">${buttons||''}</div></div>`;
+  d.addEventListener('click',e=>{if(e.target===d)closeDlg()});document.body.appendChild(d);return d}
+function closeDlg(){const d=$('cdlg');if(d)d.remove()}
+async function GET(p){const r=await fetch(p,{headers:{'X-KP':TOKEN}});return r.json()}
+function setMode(m){cmd('set_mode',{mode:m})}
+
+// ---- variables
+let VG={},VP={};
+async function varsDlg(){const d=await GET('/api/vars');VG=d.g;VP=d.p;drawVars()}
+function varRows(which){const o=which=='p'?VP:VG;return Object.keys(o).map(k=>`<tr><td><input class="in" style="width:150px" value="${esc(k)}" onchange="vRen('${which}','${esc(k)}',this.value)"></td>
+  <td style="width:100%"><input class="in w" style="width:100%" value="${esc(o[k])}" oninput="(${which=='p'?'VP':'VG'})['${esc(k)}']=this.value"></td>
+  <td><button class="mini" onclick="delete (${which=='p'?'VP':'VG'})['${esc(k)}'];drawVars()">🗑</button></td></tr>`).join('')}
+function vRen(w,o,n){const t=w=='p'?VP:VG;n=n.trim();if(!n||n==o)return;t[n]=t[o];delete t[o];drawVars()}
+function vAdd(w){const t=w=='p'?VP:VG;let k='var'+(Object.keys(t).length+1);t[k]='';drawVars()}
+function drawVars(){dlg('🏷 Variables',`<div class="hint" style="color:var(--mute);font-size:13px;margin-bottom:8px">Write {name} in links, paste text and words. A list like <b>0-10</b> or <b>a, b, c</b> can drive “repeat for each”.</div>
+  ${sec('📁 This project: '+esc(S.project),`<table class="tbl">${varRows('p')}</table><button class="mini" onclick="vAdd('p')">＋ Add</button>`)}
+  ${sec('🌐 All projects (global)',`<table class="tbl">${varRows('g')}</table><button class="mini" onclick="vAdd('g')">＋ Add</button>`,'Same name in both: this project wins.')}`,
+  `<button class="cancel" onclick="closeDlg()">Cancel</button><button class="ok" onclick="saveVars()">✔ Save</button>`)}
+async function saveVars(){const r=await cmd('set_vars',{g:VG,p:VP});if(r&&r.ok){closeDlg();META=null}}
+
+// ---- projects
+async function projectsDlg(){const d=await GET('/api/projects');
+  dlg('📁 Projects',`${d.projects.map(p=>`<div class="titem"><span style="font-size:20px">${p.name==d.current?'📂':'📁'}</span>
+   <span class="d"><b>${esc(p.name)}</b> <span style="color:var(--mute);font-size:13px">${p.seqs} sequences · ${p.steps} steps${p.name==d.current?' · open now':''}</span></span>
+   ${p.name!=d.current?`<button class="mini btn-add" onclick="pjOp('project_open','${esc(p.name)}')">Open</button>`:''}
+   <button class="mini" onclick="pjRen('${esc(p.name)}')">✏</button><button class="mini" onclick="pjOp('project_copy','${esc(p.name)}')">⧉</button>
+   ${p.name!=d.current?`<button class="mini" onclick="if(confirm('Delete project ${esc(p.name)}?'))pjOp('project_delete','${esc(p.name)}')">🗑</button>`:''}</div>`).join('')}`,
+  `<button class="btn-add" onclick="pjNew()">＋ New project</button><button class="cancel" onclick="closeDlg()">Close</button>`)}
+async function pjOp(c,name,extra){const r=await cmd(c,Object.assign({name},extra||{}));if(c=='project_open'){if(r&&r.ok)closeDlg()}else projectsDlg()}
+function pjRen(n){const v=prompt('New name for '+n,n);if(v&&v!=n)pjOp('project_rename',n,{new:v})}
+function pjNew(){const v=prompt('Name of the new project','Project');if(v)cmd('project_new',{name:v}).then(projectsDlg)}
+
+// ---- script view
+let SC={what:'seq',view:'text'};
+async function scriptDlg(){const d=await GET('/api/script?what='+SC.what);SC.d=d;
+  const ro=SC.view=='text';
+  dlg('📝 Steps as text',`<div class="f">${['seq','project'].map(w=>`<button class="chip ${SC.what==w?'on':''}" onclick="SC.what='${w}';scriptDlg()">${w=='seq'?'This sequence':'Whole project'}</button>`).join('')}
+   <span class="grow"></span>${[['text','Readable'],['json','JSON (edit)']].map(([v,t])=>`<button class="chip ${SC.view==v?'on':''}" onclick="SC.view='${v}';scriptDlg()">${t}</button>`).join('')}</div>
+   <textarea id="sctext" class="ta mono" style="min-height:52vh" ${ro?'readonly':''}>${esc(ro?d.text:d.json)}</textarea>
+   <div class="f"><button class="mini" onclick="navigator.clipboard.writeText($('sctext').value).then(()=>toast('✔ Copied'))">📋 Copy all</button>
+   <button class="mini" onclick="scFile()">💾 Save file</button><button class="mini" onclick="$('scopen').click()">📥 Open file</button>
+   <input type="file" id="scopen" accept=".json,.txt" style="display:none" onchange="scLoad(this)"><span id="scinfo" style="color:var(--mute)">${ro?'Readable (read only) - switch to JSON to change steps':'Change the JSON, then ✔ Apply'}</span></div>`,
+  `<button class="cancel" onclick="closeDlg()">Close</button>${ro?'':`<button class="ok" onclick="scApply()">✔ Apply</button>`}`,true)}
+function scFile(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([$('sctext').value],{type:'text/plain'}));
+  a.download=(SC.view=='json'?'steps.json':'steps.txt');a.click()}
+function scLoad(inp){const f=inp.files[0];if(!f)return;f.text().then(t=>{SC.view='json';scriptDlg().then(()=>{$('sctext').value=t})})}
+async function scApply(){const r=await cmd('script_apply',{what:SC.what,text:$('sctext').value});if(r&&r.ok)closeDlg();else $('scinfo').innerHTML=`<span style="color:var(--bad)">${esc(r&&r.msg)}</span>`}
+
+// ---- connect (server)
+let RC={};
+async function connectDlg(){RC=await GET('/api/remote');drawConnect()}
+function drawConnect(msg){const PC=ANDROID?'phone':'PC';dlg('☁ Connect to your server',`<div class="hint" style="color:var(--mute)">Your server shows this ${PC} and can start / stop KeyPresser, and see the screen in ⚡ Live.${ANDROID?' Make a new PC on the server for this phone and paste its token here.':''}</div>
+  ${F('Server address',`<input class="in w" value="${esc(RC.url||'')}" placeholder="https://kp.yourserver.com" oninput="RC.url=this.value">`)}
+  ${F(ANDROID?'This phone’s token':'This PC’s token',`<input class="in w" type="password" id="rctok" value="${esc(RC.token||'')}" oninput="RC.token=this.value"><button class="mini" onclick="const e=$('rctok');e.type=e.type=='password'?'text':'password'">👁</button>`)}
+  <div class="tog ${RC.on?'on':''}" onclick="RC.on=!RC.on;drawConnect()"><i></i>Connected (send status, accept commands)</div>
+  <div class="tog ${RC.keys?'on':''}" onclick="RC.keys=!RC.keys;drawConnect()"><i></i>${ANDROID?'Allow remote taps &amp; typing (from ⚡ Live)':'Allow remote keyboard &amp; click (from ⚡ Live)'}</div>
+  <div style="margin-top:8px">${msg||(RC.connected?'<span style="color:var(--ok)">🟢 connected now</span>':RC.err?`<span style="color:var(--bad)">✖ ${esc(RC.err)}</span>`:'')}</div>`,
+  `<button class="mini" onclick="rcTest()">✔ Test connection</button><button class="cancel" onclick="closeDlg()">Cancel</button><button class="ok" onclick="cmd('remote_save',RC).then(closeDlg)">✔ Save</button>`)}
+async function rcTest(){drawConnect('⏳ connecting…');const r=await job('remote_test',{url:RC.url,token:RC.token});
+  drawConnect(`<span style="color:${r.ok?'var(--ok)':'var(--bad)'}">${esc(r.msg||'')}</span>`)}
+
+// ---- gemini key
+function geminiDlg(after){let K='';dlg('🔑 Gemini API key',`<div class="hint" style="color:var(--mute)">Get one free at <b>aistudio.google.com</b> → Get API key. It is saved encrypted on this PC.</div>
+  <div class="f"><input class="in w" type="password" id="gk" placeholder="${META&&META.gemini?'(a key is saved - type a new one to change it)':'paste your key'}"></div><div id="gkinfo"></div>`,
+  `<button class="mini" onclick="gkCheck()">✔ Check key</button><button class="mini" onclick="cmd('gemini_save',{key:''}).then(()=>{META&&(META.gemini=false);closeDlg();after&&after()})">🗑 Remove</button>
+   <button class="cancel" onclick="closeDlg()">Cancel</button><button class="ok" onclick="gkSave()">✔ Save</button>`);
+  window._gkAfter=after}
+async function gkCheck(){$('gkinfo').textContent='⏳ checking…';const r=await job('gemini_check',{key:$('gk').value});
+  $('gkinfo').innerHTML=`<span style="color:${r.ok?'var(--ok)':'var(--bad)'}">${esc(r.msg)}</span>`}
+async function gkSave(){const k=$('gk').value.trim();if(!k)return closeDlg();await cmd('gemini_save',{key:k});if(META)META.gemini=true;closeDlg();window._gkAfter&&window._gkAfter()}
+
+// ---- gmail search builder
+const GF={'Spam':'in:spam','Inbox':'in:inbox','All mail':'','Everywhere':'in:anywhere','Sent':'in:sent','Trash':'in:trash'};
+const GC={'Any tab':'','Primary':'category:primary','Promotions':'category:promotions','Social':'category:social','Updates':'category:updates','Forums':'category:forums'};
+const GL={'Unread':'is:unread','Read':'is:read','Starred':'is:starred','Important':'is:important','Has attachment':'has:attachment'};
+function gParse(url){const r={acc:'0',folder:'Spam',cat:'Any tab',flags:[],words:'',any:true,sender:false,days:0};
+  if(!/mail\.google\.com/.test(url||''))return r;let m=url.match(/\/mail\/u\/(\d+|\{\w+\})/);if(m)r.acc=m[1];
+  m=url.match(/authuser=([^&#]+)/);if(m)r.acc=decodeURIComponent(m[1]);r.folder='All mail';
+  m=url.match(/#search\/(.*)$/);let q=m?decodeURIComponent(m[1].replace(/\+/g,' ')):'';
+  const take=(map,key,multi)=>{for(const [n,op] of Object.entries(map)){if(op&&new RegExp('(^|\\s)'+op.replace(/[:]/g,'\\:')+'(?=\\s|$)').test(q)){if(multi)r[key].push(n);else r[key]=n;q=q.replace(op,' ')}}};
+  take(GF,'folder');take(GC,'cat');take(GL,'flags',true);
+  m=q.match(/newer_than:(\d+)d/);if(m){r.days=+m[1];q=q.replace(m[0],' ')}q=q.trim();
+  if(q.startsWith('from:')){r.sender=true;q=q.slice(5)}
+  if(/^\{.*\}$/.test(q))q=q.slice(1,-1);else if(q.split(/\s+/).length>1)r.any=false;
+  r.words=(q.match(/"[^"]+"|\S+/g)||[]).map(w=>w.replace(/"/g,'')).join('\n');return r}
+function gQuery(g){const ws=g.words.split(/[\n,;]+/).map(w=>w.trim()).filter(Boolean).map(w=>w.includes(' ')?`"${w}"`:w);
+  const p=[];if(GF[g.folder])p.push(GF[g.folder]);if(GC[g.cat])p.push(GC[g.cat]);for(const f of g.flags)p.push(GL[f]);
+  if(ws.length){if(g.sender)p.push('from:'+(ws.length>1?'{'+ws.join(' ')+'}':ws[0]));else if(ws.length>1&&g.any)p.push('{'+ws.join(' ')+'}');else p.push(...ws)}
+  if(+g.days)p.push('newer_than:'+(+g.days)+'d');return p.join(' ')}
+function gUrl(g){const q=gQuery(g);const h=q?'#search/'+encodeURIComponent(q).replace(/%20/g,'+'):'#inbox';const a=String(g.acc||'0').trim();
+  if(/^\{\w+\}$/.test(a))return `https://mail.google.com/mail/u/${a}/${h}`;
+  if(a.includes('@'))return 'https://mail.google.com/mail/u/?authuser='+encodeURIComponent(a).replace('%40','@')+h;
+  return `https://mail.google.com/mail/u/${parseInt(a)||0}/${h}`}
+let GG=null,GCB=null;
+function gmailDlg(url,cb){GG=gParse(url);GCB=cb;drawGmail()}
+function gSet(k,v){GG[k]=v;drawGmail()}
+function drawGmail(){const g=GG;const ch=(k,opts)=>`<div class="chips">${opts.map(o=>`<button class="chip ${String(g[k])==String(o)?'on':''}" onclick='gSet("${k}",${JSON.stringify(o)})'>${esc(o)}</button>`).join('')}</div>`;
+  const vars=(META&&META.vars||[]).filter(v=>!['loop','rep','index'].includes(v));
+  dlg('✉ Gmail search',`${F('Account',`<div class="chips">${['0','1','2','3','4'].map(a=>`<button class="chip ${g.acc==a?'on':''}" onclick="gSet('acc','${a}')">u/${a}</button>`).join('')}
+     ${vars.map(v=>`<button class="chip ${g.acc=='{'+v+'}'?'on':''}" onclick="gSet('acc','{${v}}')">{${v}}</button>`).join('')}</div>
+     <input class="in" style="width:220px" placeholder="or email / number" value="${/^\d$/.test(g.acc)?'':esc(g.acc)}" onchange="gSet('acc',this.value||'0')">`)}
+   ${F('Folder',ch('folder',Object.keys(GF)))}${F('Tab',ch('cat',Object.keys(GC)))}
+   ${F('Only mail that is',`<div class="chips">${Object.keys(GL).map(f=>`<button class="chip ${g.flags.includes(f)?'on':''}" onclick="gFlag('${f}')">${f}</button>`).join('')}</div>`)}
+   <div class="f"><label>Words / domains</label><textarea class="ta" style="flex:1;min-height:80px" placeholder="one per line" oninput="GG.words=this.value;$('gq').textContent=gQuery(GG)">${esc(g.words)}</textarea></div>
+   ${F('Find mail with',`<div class="chips"><button class="chip ${g.any?'on':''}" onclick="gSet('any',true)">Any of them (OR)</button><button class="chip ${!g.any?'on':''}" onclick="gSet('any',false)">All of them (AND)</button></div>`)}
+   ${F('Search in',`<div class="chips"><button class="chip ${!g.sender?'on':''}" onclick="gSet('sender',false)">Anywhere in mail</button><button class="chip ${g.sender?'on':''}" onclick="gSet('sender',true)">Sender only</button></div>`)}
+   ${F('Last … days',`<input class="in n" value="${g.days}" onchange="gSet('days',+this.value||0)"> <span style="color:var(--mute)">0 = any time</span>`)}
+   <div class="read ok mono" id="gq" style="white-space:pre-wrap">${esc(gQuery(g))}</div>`,
+   `<button class="cancel" onclick="closeDlg()">Cancel</button><button class="ok" onclick="const u=gUrl(GG);closeDlg();GCB&&GCB(u)">✔ Use this link</button>`)}
+function gFlag(f){const a=GG.flags;const i=a.indexOf(f);if(i>=0)a.splice(i,1);else{a.push(f);if(f=='Unread'||f=='Read'){const o=f=='Unread'?'Read':'Unread';const j=a.indexOf(o);if(j>=0)a.splice(j,1)}}drawGmail()}
+
+// ---- timers view
+function tset(f,v){cmd('set_timer',{field:f,value:v})}
+function renderTimers(){const T=S.timers;if(!T)return;const M=META||{keys:[]};
+  const sig=JSON.stringify(T);if($('timers')._sig===sig)return;$('timers')._sig=sig;
+  const tg=(f,t)=>`<div class="tog ${T[f]?'on':''}" onclick="tset('${f}',${!T[f]})"><i></i>${t}</div>`;
+  $('timers').innerHTML=
+   sec('⌨ Key press (own timer)',tg('key_on','Press a key again and again')+
+     F('Key',`<select class="sl" onchange="tset('key',this.value)">${(M.keys||[]).map(k=>`<option ${k==T.key?'selected':''}>${esc(k)}</option>`).join('')}${(M.keys||[]).includes(T.key)?'':`<option selected>${esc(T.key)}</option>`}</select>
+       <input class="in" style="width:170px" placeholder="or any: j, ctrl+enter" onchange="if(this.value)tset('key',this.value)">`)+
+     F('Every (sec)',`<input class="in n" value="${esc(T.kmin)}" onchange="tset('kmin',this.value)">–<input class="in n" value="${esc(T.kmax)}" onchange="tset('kmax',this.value)">`)+
+     F('Stop after',`<input class="in n" value="${esc(T.limit)}" onchange="tset('limit',this.value)"> presses <span style="color:var(--mute)">(0 = no limit)</span>`))
+  +sec('🖱 Click points (each has its own timer)',tg('points_on','Click these points')+tg('restore','Put the mouse back after each click')+
+     T.points.map((p,k)=>`<div class="titem"><span class="num">${k+1}</span><span class="d">${esc(p.click||'Left')} click at (${p.x}, ${p.y}) · every ${p.min}–${p.max} s</span>
+       <button class="mini" onclick="pointDlg(${k})">✏</button><button class="mini" onclick="cmd('point_del',{i:${k}})">🗑</button></div>`).join('')+
+     `<button class="btn-add mini" onclick="addPoint()">📍 Add a point (tap it on screen)</button>`)
+  +sec('🔗 Links (open once or again and again)',tg('links_on','Open these links')+
+     T.links.map((l,k)=>`<div class="titem"><span class="num">${k+1}</span><span class="d">${esc(l.url)}<br><span style="color:var(--mute);font-size:12.5px">${l.mode=='once'?'once':'every '+l.min+'–'+l.max+' s'}${l.browser?' · '+esc(l.browser)+(l.profile_name?' · '+esc(l.profile_name):''):''}</span></span>
+       <button class="mini" onclick="linkDlg(${k})">✏</button><button class="mini" onclick="cmd('link_del',{i:${k}})">🗑</button></div>`).join('')+
+     `<button class="btn-add mini" onclick="linkDlg(-1)">＋ Add link</button>`)
+  +sec('Window',tg('hide','Hide this window while running (small Stop window)'));
+}
+async function addPoint(){const r=await job('pick');if(r.x==null)return;pointDlg(-1,{x:r.x,y:r.y,min:10,max:20,click:'Left'})}
+let PT=null,LK=null;
+function pointDlg(k,p){PT=Object.assign({k},p||S.timers.points[k]);drawPoint()}
+function drawPoint(){const p=PT;dlg('🖱 Click point',`<div class="f"><button class="btn-add mini" onclick="job('pick').then(r=>{if(r.x!=null){PT.x=r.x;PT.y=r.y;drawPoint()}})">📍 Pick the spot</button></div>
+  ${F('X / Y',`<input class="in n" value="${p.x}" oninput="PT.x=+this.value"><input class="in n" value="${p.y}" oninput="PT.y=+this.value">`)}
+  ${F('Click',`<div class="chips">${['Left','Right','Double'].map(c=>`<button class="chip ${p.click==c?'on':''}" onclick="PT.click='${c}';drawPoint()">${c}</button>`).join('')}</div>`)}
+  ${F('Every (sec)',`<input class="in n" value="${p.min}" oninput="PT.min=this.value">–<input class="in n" value="${p.max}" oninput="PT.max=this.value">`)}`,
+  `<button class="cancel" onclick="closeDlg()">Cancel</button><button class="ok" onclick="cmd('point_save',{i:PT.k,item:PT}).then(r=>{if(r&&r.ok)closeDlg()})">✔ Save</button>`)}
+function linkDlg(k){LK=Object.assign({k,url:'',mode:'once',min:0,max:0,browser:'',profile_dir:'',profile_name:'',maximize:true},k>=0?S.timers.links[k]:{});meta().then(drawLink)}
+function drawLink(msg){const l=LK,M=META;const pro=M.profiles[l.browser]||[];
+  dlg('🔗 Link',`<div class="f"><input class="in w" value="${esc(l.url)}" placeholder="https://…" oninput="LK.url=this.value"><button class="mini" style="background:#e11d48;color:#fff" onclick="gmailDlg(LK.url,u=>{LK.url=u;drawLink()})">✉ Gmail</button></div>
+  ${F('When',`<div class="chips"><button class="chip ${l.mode=='once'?'on':''}" onclick="LK.mode='once';drawLink()">Open once</button><button class="chip ${l.mode!='once'?'on':''}" onclick="LK.mode='loop';drawLink()">Repeat</button></div>`)}
+  ${l.mode!='once'?F('Every (sec)',`<input class="in n" value="${l.min}" oninput="LK.min=this.value">–<input class="in n" value="${l.max}" oninput="LK.max=this.value">`):''}
+  ${F('Open in',`<div class="chips">${[['','Default'],['Chrome','Chrome'],['Edge','Edge']].map(([v,t])=>`<button class="chip ${l.browser==v?'on':''}" onclick="LK.browser='${v}';LK.profile_dir='';LK.profile_name='';drawLink()">${t}</button>`).join('')}</div>`)}
+  ${l.browser?F('Profile',`<select class="sl" onchange="const [d,n]=this.value.split('|');LK.profile_dir=d;LK.profile_name=n"><option value="|">Last used profile</option>${pro.map(([d,n])=>`<option value="${esc(d)}|${esc(n)}" ${l.profile_dir==d?'selected':''}>${esc(n)}</option>`).join('')}</select>`):''}
+  <div class="tog ${l.maximize?'on':''}" onclick="LK.maximize=!LK.maximize;drawLink()"><i></i>⛶ Open maximized</div><div style="color:var(--bad)">${msg||''}</div>`,
+  `<button class="cancel" onclick="closeDlg()">Cancel</button><button class="ok" onclick="cmd('link_save',{i:LK.k,item:LK}).then(r=>{if(r&&r.ok)closeDlg();else drawLink(r&&r.msg)})">✔ Save</button>`)}
+
+async function poll(){
+  try{const r=await fetch('/api/state',{headers:{'X-KP':TOKEN}}); if(r.status==200){S=await r.json();render()}}
+  catch(e){}
+}
+setInterval(poll,250);poll();
+(function(){const m=location.hash.match(/edit=(\d+)/);if(m)setTimeout(()=>editStep(+m[1]),900);
+  if(location.hash.includes('new='))setTimeout(()=>{addStep();const t=location.hash.split('new=')[1];
+    setTimeout(()=>{const id=EDN;if(EDS[id])edType(id,t)},700)},900)})();
+addEventListener('beforeunload',()=>navigator.sendBeacon('/api/closed?t='+TOKEN));
+</script>
+</body></html>

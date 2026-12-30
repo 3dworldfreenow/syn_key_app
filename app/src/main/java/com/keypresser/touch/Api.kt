@@ -7,6 +7,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
@@ -349,7 +350,24 @@ object Api {
             "remote_save" -> { Remote.save(c); return ok("✔ Saved") }
             "web_zoom" -> { Store.settings.put("web_zoom", c.optDouble("value", 1.0).coerceIn(0.7, 1.6)); Store.saveSettings(); return ok() }
             "accessibility" -> { main.post { activity?.openAccessibility() }; return ok() }
-            "set_mode", "set_timer", "classic", "keyboard", "autostart", "bg_close", "record", "seq_list" -> return ok()
+            "record" -> {
+                if (run) return no("Stop KeyPresser first")
+                val hasAccess = KPService.inst != null
+                val hasOverlay = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(ctx)
+                if (!hasAccess && !hasOverlay) return no("Turn on Accessibility and \"Display over other apps\" for KeyPresser first")
+                if (!hasAccess) return no("Turn on Accessibility for KeyPresser first")
+                if (!hasOverlay) return no("Turn on \"Display over other apps\" for KeyPresser first")
+                if (Recorder.recording) return ok("⏺ already recording")
+                val words = c.optBoolean("words", false)
+                val waits = c.optBoolean("waits", false)
+                val after = c.optInt("after", -1)
+                main.post {
+                    activity?.goBack()
+                    main.postDelayed({ Recorder.start(ctx, words, waits, after) }, 350L)
+                }
+                return ok("⏺ recording - use the phone, press ⏹ when done")
+            }
+            "set_mode", "set_timer", "classic", "keyboard", "autostart", "bg_close", "seq_list" -> return ok()
         }
         if (n.startsWith("project_")) return project(n, c)
         return no("not on Android yet")

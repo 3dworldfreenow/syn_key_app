@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -26,6 +27,8 @@ class KPService : AccessibilityService() {
     companion object {
         @Volatile
         var inst: KPService? = null
+        @Volatile
+        var onEvent: ((AccessibilityEvent) -> Unit)? = null
     }
 
     data class Hit(val text: String, val rect: Rect, val node: AccessibilityNodeInfo? = null)
@@ -76,7 +79,11 @@ class KPService : AccessibilityService() {
         super.onDestroy()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event != null) {
+            try { onEvent?.invoke(event) } catch (_: Throwable) {}
+        }
+    }
 
     override fun onInterrupt() {}
 
@@ -117,6 +124,47 @@ class KPService : AccessibilityService() {
     fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, ms: Long): Boolean {
         val p = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
         return gesture(p, ms.coerceIn(50, 10000))
+    }
+
+    /** Replay a recorded touch path with its original duration. */
+    fun replayGesture(points: List<Pair<Float, Float>>, durationMs: Long): Boolean {
+        if (points.isEmpty()) return false
+        val p = Path().apply {
+            moveTo(points[0].first, points[0].second)
+            for (i in 1 until points.size) {
+                lineTo(points[i].first, points[i].second)
+            }
+        }
+        return gesture(p, durationMs.coerceIn(30L, 10000L))
+    }
+
+    /** True if an on-screen keyboard (IME) window is currently visible. */
+    fun isImeOpen(): Boolean = try {
+        windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+    } catch (_: Throwable) { false }
+
+    /**
+     * Find short visible text (1–40 chars) under ([x], [y]) along with how many times
+     * that exact text appears on screen (case-insensitive).
+     */
+    fun findShortTextAt(x: Int, y: Int): Pair<String, Int>? {
+        val hits = visibleTexts()
+        var best: Hit? = null
+        var bestArea = Long.MAX_VALUE
+        for (h in hits) {
+            val t = h.text.trim()
+            if (t.isEmpty() || t.length > 40) continue
+            if (!h.rect.contains(x, y)) continue
+            val area = h.rect.width().toLong() * h.rect.height().toLong()
+            if (area in 1 until bestArea) {
+                bestArea = area
+                best = h
+            }
+        }
+        val chosen = best ?: return null
+        val kw = chosen.text.trim()
+        val count = hits.count { it.text.trim().equals(kw, ignoreCase = true) }
+        return kw to count
     }
 
     fun nav(which: String): Boolean = performGlobalAction(
