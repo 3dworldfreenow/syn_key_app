@@ -143,6 +143,48 @@ object Overlay {
         panel = null; statusView = null; cdView = null; pauseBtn = null
     }
 
+    // ================================================================ update progress
+    private var progPanel: View? = null
+    private var progView: TextView? = null
+
+    fun showProgress(ctx: Context, text: String) {
+        val cur = progView
+        if (progPanel != null && cur != null) {
+            cur.text = text
+            return
+        }
+        if (!canDraw(ctx)) return
+        val (app, wtype) = host(ctx)
+        val wmgr = wm(app)
+        val box = Ui.col(app).apply {
+            background = Ui.round(0xEE181F2A.toInt(), Ui.dp(app, 12).toFloat())
+            val p = Ui.dp(app, 10)
+            setPadding(p, p, p, p)
+        }
+        val tv = Ui.label(app, text, 14f, true, Color.WHITE)
+        box.addView(tv)
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            wtype,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        lp.y = Ui.dp(app, 64)
+        try {
+            add(wmgr, box, lp)
+            progPanel = box
+            progView = tv
+        } catch (_: Throwable) {}
+    }
+
+    fun hideProgress() {
+        remove(progPanel)
+        progPanel = null
+        progView = null
+    }
+
     // ================================================================ schedule panel
     private var schedPanel: View? = null
     private var schedTicker: Runnable? = null

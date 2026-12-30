@@ -313,7 +313,7 @@ function menu(ev,items){closeMenu();const m=document.createElement('div');m.clas
   setTimeout(()=>document.addEventListener('click',closeMenu,{once:true}),0)}
 function closeMenu(){const m=$('menu');if(m)m.remove()}
 function startStop(){cmd(S&&S.running?'stop':'start')}
-function moreMenu(ev){if(ANDROID)return menu(ev,[['♿ Accessibility settings','accessibility']]);menu(ev,[['🗔 Classic window','classic'],['⌨ Touch keyboard','keyboard'],['⬆ Check for updates','check_update'],
+function moreMenu(ev){if(ANDROID)return menu(ev,[['⬆ Check for update','check_update'],['♿ Accessibility settings','accessibility']]);menu(ev,[['🗔 Classic window','classic'],['⌨ Touch keyboard','keyboard'],['⬆ Check for updates','check_update'],
   [(S.autostart?'✔':'   ')+' 🚀 Start with Windows (hidden)','autostart',{on:!S.autostart}],
   [(S.bg_close?'✔':'   ')+' 🌙 Keep running when I close the window','bg_close',{on:!S.bg_close}],
   ['⏻ Quit KeyPresser','quit']])}

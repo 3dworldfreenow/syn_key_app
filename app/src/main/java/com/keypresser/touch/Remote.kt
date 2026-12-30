@@ -77,6 +77,11 @@ object Remote {
         thread("kp shot") { shotLoop() }
         thread("kp watch") { watchLoop() }
         thread("kp input") { while (true) { val c2 = inq.take(); run(c2) } }
+        Updater.ensurePeriodicCheck(ctx)
+    }
+
+    fun adjustClock(serverTime: Double) {
+        clockOff = serverTime - System.currentTimeMillis() / 1000.0
     }
 
     private fun thread(n: String, f: () -> Unit) = Thread({
@@ -160,7 +165,7 @@ object Remote {
             .put("vars", vars).put("counts", counts)
             .put("projects", JSONArray(Store.list())).put("keys_allowed", keys)
             .put("steppics", stepPicsMode).put("started", if (run) Engine.startedAt else JSONObject.NULL)
-            .put("live", live).put("access", KPService.inst != null).put("update", JSONObject.NULL)
+            .put("live", live).put("access", KPService.inst != null).put("update", Updater.available ?: JSONObject.NULL)
             .put("ai", Engine.lastAi ?: JSONObject.NULL)
             .put("sched", Sched.json() ?: JSONObject.NULL)
     }
@@ -505,7 +510,8 @@ object Remote {
                 Engine.jumpToStep(n0)
                 return true to "going to step $n0"
             }
-            "check_update", "update_app" -> return false to "phone updates come in the next stage"
+            "check_update" -> return Updater.check(ctx)
+            "update_app" -> return Updater.startUpdate(ctx)
             "get_file" -> {
                 val f = filePath(c.optString("path"))
                 if (!f.exists()) return false to "the file is not there"

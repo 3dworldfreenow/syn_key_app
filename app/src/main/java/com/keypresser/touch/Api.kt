@@ -93,7 +93,9 @@ object Api {
             .put("counts", Engine.counts).put("live", live).put("vars", vars)
             .put("remote", JSONObject().put("on", Remote.on).put("connected", Remote.connected).put("live", Remote.live))
             .put("version", version).put("zoom", Store.settings.optDouble("web_zoom", 1.0))
-            .put("bg_close", true).put("autostart", false).put("update", JSONObject.NULL).put("updating", JSONObject.NULL)
+            .put("bg_close", true).put("autostart", false)
+            .put("update", Updater.available ?: JSONObject.NULL)
+            .put("updating", Updater.progress ?: JSONObject.NULL)
             .put("mode", "sequence").put("android", true)
             .put("access", KPService.inst != null)
             .put("sched", Sched.json() ?: JSONObject.NULL)
@@ -350,6 +352,8 @@ object Api {
             "remote_save" -> { Remote.save(c); return ok("✔ Saved") }
             "web_zoom" -> { Store.settings.put("web_zoom", c.optDouble("value", 1.0).coerceIn(0.7, 1.6)); Store.saveSettings(); return ok() }
             "accessibility" -> { main.post { activity?.openAccessibility() }; return ok() }
+            "check_update" -> { val (o, m) = Updater.check(ctx); return if (o) ok(m) else no(m) }
+            "update_app", "update_now" -> { val (o, m) = Updater.startUpdate(ctx); return if (o) ok(m) else no(m) }
             "record" -> {
                 if (run) return no("Stop KeyPresser first")
                 val hasAccess = KPService.inst != null
