@@ -1,13 +1,17 @@
 package com.keypresser.touch
 
+import android.Manifest
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.hardware.camera2.CameraManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -398,6 +402,41 @@ object Remote {
                     ack(c, true, "✈ airplane mode on for $secs s - back soon")
                     startAirplane(s, secs, resume)
                     return
+                }
+                "cam_start" -> {
+                    val sid = c.optString("sid").trim()
+                    if (!CamService.isValidSid(sid)) return ack(c, false, "bad camera session id")
+                    val hasCamHardware = try {
+                        val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+                        cm.cameraIdList.isNotEmpty()
+                    } catch (_: Throwable) { false }
+                    if (!hasCamHardware) return ack(c, false, "no camera on this phone")
+                    val hasCamPerm = ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                    val cam = if (c.optString("cam") == "front") "front" else "back"
+                    val q = c.optString("q", "mid").lowercase().let { if (it in setOf("low", "mid", "high")) it else "mid" }
+                    val mic = c.optBoolean("mic", true)
+                    val ice = c.optJSONArray("ice")?.toString() ?: "[]"
+                    CamService.stopSession(ctx, sendBye = false)
+                    val i = Intent(ctx, CamActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                        putExtra(CamActivity.EXTRA_SID, sid)
+                        putExtra(CamActivity.EXTRA_CAM, cam)
+                        putExtra(CamActivity.EXTRA_Q, q)
+                        putExtra(CamActivity.EXTRA_MIC, mic)
+                        putExtra(CamActivity.EXTRA_ICE, ice)
+                    }
+                    return try {
+                        ctx.startActivity(i)
+                        if (hasCamPerm) ack(c, true, "📷 camera starting")
+                        else ack(c, false, "no camera permission - allow camera on the phone")
+                    } catch (e: Throwable) {
+                        ack(c, false, "could not start camera: ${e.message ?: "blocked"}")
+                    }
+                }
+                "cam_stop" -> {
+                    val sid = c.optString("sid").trim().ifEmpty { null }
+                    CamService.stopSession(ctx, sid, sendBye = false)
+                    return ack(c, true, "camera stopped")
                 }
             }
             val (ok, msg) = exec(c)

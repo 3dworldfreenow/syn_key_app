@@ -313,7 +313,7 @@ function menu(ev,items){closeMenu();const m=document.createElement('div');m.clas
   setTimeout(()=>document.addEventListener('click',closeMenu,{once:true}),0)}
 function closeMenu(){const m=$('menu');if(m)m.remove()}
 function startStop(){cmd(S&&S.running?'stop':'start')}
-function moreMenu(ev){if(ANDROID)return menu(ev,[['⬆ Check for update','check_update'],['♿ Accessibility settings','accessibility']]);menu(ev,[['🗔 Classic window','classic'],['⌨ Touch keyboard','keyboard'],['⬆ Check for updates','check_update'],
+function moreMenu(ev){if(ANDROID)return menu(ev,[['📷 Allow camera + microphone','cam_perms'],['⬆ Check for update','check_update'],['♿ Accessibility settings','accessibility']]);menu(ev,[['🗔 Classic window','classic'],['⌨ Touch keyboard','keyboard'],['⬆ Check for updates','check_update'],
   [(S.autostart?'✔':'   ')+' 🚀 Start with Windows (hidden)','autostart',{on:!S.autostart}],
   [(S.bg_close?'✔':'   ')+' 🌙 Keep running when I close the window','bg_close',{on:!S.bg_close}],
   ['⏻ Quit KeyPresser','quit']])}
@@ -749,6 +749,7 @@ function drawConnect(msg){const PC=ANDROID?'phone':'PC';dlg('☁ Connect to your
   ${F(ANDROID?'This phone’s token':'This PC’s token',`<input class="in w" type="password" id="rctok" value="${esc(RC.token||'')}" oninput="RC.token=this.value"><button class="mini" onclick="const e=$('rctok');e.type=e.type=='password'?'text':'password'">👁</button>`)}
   <div class="tog ${RC.on?'on':''}" onclick="RC.on=!RC.on;drawConnect()"><i></i>Connected (send status, accept commands)</div>
   <div class="tog ${RC.keys?'on':''}" onclick="RC.keys=!RC.keys;drawConnect()"><i></i>${ANDROID?'Allow remote taps &amp; typing (from ⚡ Live)':'Allow remote keyboard &amp; click (from ⚡ Live)'}</div>
+  ${ANDROID?'<button class="mini" style="margin-top:8px" onclick="cmd(\'cam_perms\')">📷 Allow camera + microphone</button>':''}
   <div style="margin-top:8px">${msg||(RC.connected?'<span style="color:var(--ok)">🟢 connected now</span>':RC.err?`<span style="color:var(--bad)">✖ ${esc(RC.err)}</span>`:'')}</div>`,
   `<button class="mini" onclick="rcTest()">✔ Test connection</button><button class="cancel" onclick="closeDlg()">Cancel</button><button class="ok" onclick="cmd('remote_save',RC).then(closeDlg)">✔ Save</button>`)}
 async function rcTest(){drawConnect('⏳ connecting…');const r=await job('remote_test',{url:RC.url,token:RC.token});

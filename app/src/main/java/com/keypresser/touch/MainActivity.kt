@@ -1,9 +1,12 @@
 package com.keypresser.touch
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -17,10 +20,13 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.LinearLayout
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONArray
@@ -35,6 +41,23 @@ class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
     private val main = Handler(Looper.getMainLooper())
     private var pendingEdit = -1
+
+    private val camMicLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { res ->
+        val camOk = res[Manifest.permission.CAMERA] == true ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val micOk = res[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val msg = when {
+            camOk && micOk -> "✔ Camera + microphone allowed"
+            camOk -> "✔ Camera allowed (mic off)"
+            else -> "✖ Camera permission denied"
+        }
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        Engine.status = msg
+        Engine.rev++
+    }
 
     inner class Bridge {
         @JavascriptInterface
@@ -177,6 +200,21 @@ window.fetch=function(u,o){u=String(u);if(u.startsWith('/api/')){const m=(o&&o.m
 
     fun openAccessibility() {
         try { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (_: Exception) {}
+    }
+
+    fun requestCamMicPermissions() {
+        val perms = mutableListOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        val missing = perms.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            Toast.makeText(this, "✔ Camera + microphone already allowed", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            camMicLauncher.launch(missing.toTypedArray())
+        } catch (_: Throwable) {}
     }
 
     // ---------------------------------------------------------------- tests / import

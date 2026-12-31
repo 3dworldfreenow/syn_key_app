@@ -53,4 +53,5 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.18.0")
     implementation("androidx.activity:activity-ktx:1.10.1")
+    implementation("io.getstream:stream-webrtc-android:1.3.10")
 }

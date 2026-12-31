@@ -352,6 +352,7 @@ object Api {
             "remote_save" -> { Remote.save(c); return ok("✔ Saved") }
             "web_zoom" -> { Store.settings.put("web_zoom", c.optDouble("value", 1.0).coerceIn(0.7, 1.6)); Store.saveSettings(); return ok() }
             "accessibility" -> { main.post { activity?.openAccessibility() }; return ok() }
+            "cam_perms" -> { main.post { activity?.requestCamMicPermissions() }; return ok("Asking for camera + microphone permission…") }
             "check_update" -> { val (o, m) = Updater.check(ctx); return if (o) ok(m) else no(m) }
             "update_app", "update_now" -> { val (o, m) = Updater.startUpdate(ctx); return if (o) ok(m) else no(m) }
             "record" -> {
