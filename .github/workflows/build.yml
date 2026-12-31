@@ -25,12 +25,19 @@ jobs:
       - name: KeyPresser signing key (secret)
         env:
           KS_B64: ${{ secrets.KP_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.KP_KEYSTORE_PASS }}
         run: |
           if [ -n "$KS_B64" ]; then
-            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/keypresser.jks"
-            echo "KP_KEYSTORE=$RUNNER_TEMP/keypresser.jks" >> "$GITHUB_ENV"
-            echo "SIGNED=1" >> "$GITHUB_ENV"
-            echo "✔ signed with the KeyPresser key"
+            # take the key even if it was pasted with spaces, line breaks or
+            # the "Name / Value" words around it: the longest base64 run
+            printf '%s' "$KS_B64" | python3 -c "import re,sys,base64; s=re.sub(r'\s+','',sys.stdin.read()); t=max(re.findall(r'[A-Za-z0-9+/=]+',s) or [''],key=len); t=t.rstrip('=')+'='*(-len(t.rstrip('='))%4); sys.stdout.buffer.write(base64.b64decode(t))" > "$RUNNER_TEMP/keypresser.jks" || true
+            if keytool -list -keystore "$RUNNER_TEMP/keypresser.jks" -storepass "$KS_PASS" -alias keypresser >/dev/null 2>&1; then
+              echo "KP_KEYSTORE=$RUNNER_TEMP/keypresser.jks" >> "$GITHUB_ENV"
+              echo "SIGNED=1" >> "$GITHUB_ENV"
+              echo "✔ signed with the KeyPresser key"
+            else
+              echo "::error::The KP_KEYSTORE_B64 / KP_KEYSTORE_PASS secrets don't open the key. Paste them again from github-secrets.txt (only the long line / only the password). This build uses a test key and is NOT published."
+            fi
           else
             echo "::warning::no KP_KEYSTORE_B64 secret - test key, not published"
           fi
